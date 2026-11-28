@@ -42,33 +42,38 @@ static void click(WKWebView *view, NSString *label) {
     require([javascript(view,[NSString stringWithFormat:@"(%@).click();true",button]) isEqual:@YES],label);
 }
 
-static void checkShortPairingDialog(PrivacyLauncher *launcher, NSData *qr) {
+static void checkShortPairingDialog(PrivacyLauncher *launcher, NSString *pairURL) {
     NSRect originalFrame=launcher.window.frame;
     WKWebView *view=launcher.panel.view;
+    pageHas(view,@"document.querySelectorAll('#app.home nav button').length===3");
+    click(view,@"Privacy & connections");
+    click(view,@"Pair iPhone");
+    click(view,@"Unlock workspace");
+    pageHas(view,@"location.pathname==='/workspace/personal' && [...document.querySelectorAll('#app button')].some(b=>b.textContent==='Create pairing link')");
     [launcher.window setContentSize:NSMakeSize(400,320)];
     pageHas(view,@"innerWidth<=405 && innerHeight<=325");
     NSString *setup=[NSString stringWithFormat:
         @"(() => {"
          "const f=modal('Connect your iPhone');"
          "note(f,'Scan with Camera, then return to this Mac to approve.');"
-         "const image=el('img',null,'pair-code'); image.src='data:image/png;base64,%@'; f.append(image);"
+         "const qr=el('div',null,'pair-qr'); f.append(qr); void phoneQR(qr,'%@');"
          "const actions=el('div',null,'buttons');"
          "actions.append(button('Copy pairing link',()=>{}),button('Cancel pairing',()=>{}));"
          "f.append(actions); return true;"
-         "})()",[qr base64EncodedStringWithOptions:0]];
+         "})()",pairURL];
     require([javascript(view,setup) isEqual:@YES],@"open pairing-sized sheet in short window");
-    pageHas(view,@"document.querySelector('.pair-code')?.naturalWidth>0");
-    require([javascript(view,
+    pageHas(view,@"document.querySelector('dialog .pair-code')?.naturalWidth>0");
+    javascript(view,@"document.querySelector('dialog .buttons button:last-child').scrollIntoView({block:'end'}); true");
+    pageHas(view,
         @"(() => {"
          "const d=document.querySelector('dialog'), controls=d.querySelectorAll('.buttons button');"
-         "controls[1].scrollIntoView({block:'end'});"
          "const [first,last]=Array.from(controls,b=>b.getBoundingClientRect());"
          "const c=d.querySelector('#close').getBoundingClientRect(), box=d.getBoundingClientRect();"
          "const hit=r=>document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);"
          "return box.top>=0 && box.bottom<=innerHeight+1 && box.left>=0 && box.right<=innerWidth+1"
          " && hit(c)===d.querySelector('#close') && hit(last)===controls[1]"
          " && Math.max(last.left-first.right,last.top-first.bottom)>=6;"
-         "})()") isEqual:@YES],@"sheet close and spaced actions remain reachable after scrolling");
+         "})()");
     click(view,@"Close");
     [launcher.window setFrame:originalFrame display:YES];
 }
@@ -164,6 +169,12 @@ int main(int argc,const char *argv[]) {
         [launcher applicationDidFinishLaunching:nil];
         require(waitFor(^BOOL{return launcher.panel!=nil;},25),@"authenticated native window");
         NSArray *args=NSProcessInfo.processInfo.arguments;
+        if ([args containsObject:@"--test-pairing-layout"]) {
+            checkShortPairingDialog(launcher,sample);
+            [launcher.panel detach];
+            puts("Native pairing QR and compact window controls passed.");
+            return 0;
+        }
         NSUInteger fixtureIndex=[args indexOfObject:@"--test-client"];
         if (fixtureIndex!=NSNotFound) {
             NSBundle *fixture=[NSBundle bundleWithPath:args[fixtureIndex+1]];
@@ -175,7 +186,6 @@ int main(int argc,const char *argv[]) {
         WKWebView *view=launcher.panel.view;
         require(launcher.window.contentView==view && launcher.window.visible,@"Airlock owns the visible workspace");
         pageHas(view,@"document.querySelectorAll('#app.home nav button').length===3");
-        checkShortPairingDialog(launcher,png);
         NSArray *buttons=javascript(view,@"Array.from(document.querySelectorAll('nav button'), b=>b.textContent)");
         require([buttons isEqual:@[@"Connect agent",@"Context & memory",@"Privacy & connections"]],@"home controls");
         javascript(view,@"document.querySelectorAll('nav button')[0].click();true");
