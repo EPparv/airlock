@@ -4,7 +4,7 @@ Airlock is a local context and permissions layer for MCP agents. It solves two p
 
 [Download the Mac tester](https://epparv.github.io/airlock/Airlock_Mac_Latest.zip)
 
-Version **0.11.9** opens in its own Mac window. The home screen has three controls.
+Version **0.11.10** opens in its own Mac window. The home screen has three controls.
 
 ## The workspace
 
@@ -18,7 +18,7 @@ Only tools routed through Airlock use these policies. Free-text detection is bes
 
 Open [the iPhone sample](https://epparv.github.io/airlock/iphone/#sample) in Safari. Switch between the writing and planning agents to see which fictional memory each can read. Revoke one agent and switch back to the other. The sample runs in memory and resets when you leave. Anyone with the link can try it without an account.
 
-On iPhone, **Connect agent → Set up on Mac** shares the Mac setup link. To test permissions with your own iPhone vault, open **Privacy & connections → Local test sessions**. Safari stores this vault on your device. Clearing website data removes it. To use Mac records on your phone, open **Privacy & connections → Pair iPhone** on the Mac, enable the HTTPS bridge, select records, and scan the one-time code. You can request an assigned action from your phone and approve it on your Mac.
+On iPhone, **Connect agent → Set up on Mac** shares the Mac setup link. To test permissions with your own iPhone vault, open **Privacy & connections → Local test sessions**. Safari stores this vault on your device. Clearing website data removes it. To use Mac records on your phone, choose **Privacy & connections → Pair iPhone** on the Mac, select what to share and choose **Create pairing link**. Scan the QR once. If Safari shows eight digits, enter them on your Mac to finish pairing in the same tab. You can request an assigned action from your phone and approve it on your Mac.
 
 ## Open and run on Mac
 

@@ -3,6 +3,7 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),{spawn}=require('node:child_process'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'airlock-safe-ui-'));
 const pickerTests=require('./agent_picker_browser.cjs');
+const phonePairingBrowser=require('./phone_pairing_browser.cjs');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 let service,chrome,n=0,buffer='',session,browserError='',interceptedReply;const pending=new Map(),errors=[];
 function send(method,params={},sessionId){return new Promise((resolve,reject)=>{const id=++n;const timer=setTimeout(()=>{pending.delete(id);reject(Error('Timed out: '+method+' '+browserError));},sessionId?15000:45000);pending.set(id,{resolve,reject,timer});chrome.stdio[3].write(JSON.stringify({id,method,params,...(sessionId?{sessionId}: {})})+'\0');});}
@@ -279,6 +280,9 @@ async function click(id){await evaluate(`document.getElementById(${JSON.stringif
  await visit(['Privacy & connections','Privacy checks','Private inference walkthrough'],'Run a private task');
  await visit(['Privacy & connections','Connected agents'],'Cursor');
  await pickerTests.ownerChoices({home,btn,titled,contains,evaluate,until,launched,type,byText,freePort});
+ const setViewport = (width,height) => send('Emulation.setDeviceMetricsOverride',
+   {width,height,deviceScaleFactor:1,mobile:false},session);
+ await phonePairingBrowser({home,btn,sheet,type,evaluate,until,byText,setViewport});
  // Drop the response after the server has completed the write. Recovery can read
  // state, but only a separate deliberate click may launch the existing connection.
  await home();await btn('Connect agent');

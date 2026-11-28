@@ -52,7 +52,11 @@ jobs:
         run: |
           python scripts/smoke_quick_link.py wait-artifact "$RUNNER_TEMP/airlock-route" \
             --name "airlock-route-ready-$GITHUB_RUN_ATTEMPT" --peer "External HTTPS witness" --seconds 1100
-      - name: Start the empty, expiring agent bridge on the Mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: airlock-route-ready-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/airlock-route
+      - name: Start the expiring bridge with fictional records on the Mac
         run: |
           set -eu
           route_dir="$RUNNER_TEMP/airlock-route"
@@ -123,14 +127,18 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Mark the independent runner ready
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare the independent browser and its encryption key
         run: |
-          mkdir -p "$RUNNER_TEMP/airlock-route"
-          echo ready > "$RUNNER_TEMP/airlock-route/ready"
+          umask 077
+          python3 -m pip install --only-binary=:all: playwright==1.62.0
+          python3 scripts/smoke_quick_link.py prepare-witness "$RUNNER_TEMP/airlock-route"
       - uses: actions/upload-artifact@v4
         with:
           name: airlock-route-ready-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/airlock-route/ready
+          path: ${{ runner.temp }}/airlock-route/ready.json
           retention-days: 1
       - name: Wait for the Mac offer
         env:
@@ -142,8 +150,13 @@ jobs:
         with:
           name: airlock-route-offer-${{ github.run_attempt }}
           path: ${{ runner.temp }}/airlock-route
-      - name: Read the disposable challenge over public HTTPS
-        run: python3 scripts/smoke_quick_link.py witness "$RUNNER_TEMP/airlock-route"
+      - name: Scan once and keep the phone browser open for Mac approval
+        run: |
+          route_dir="$RUNNER_TEMP/airlock-route"
+          umask 077
+          nohup python3 -u scripts/smoke_quick_link.py witness "$route_dir" > "$route_dir/phone.log" 2>&1 < /dev/null &
+          echo $! > "$route_dir/phone.pid"
+          python3 scripts/smoke_quick_link.py wait-file "$route_dir" --name proof.json --seconds 310
       - uses: actions/upload-artifact@v4
         with:
           name: airlock-route-proof-${{ github.run_attempt }}
@@ -168,3 +181,11 @@ jobs:
           path: ${{ runner.temp }}/airlock-route/witness.json
           retention-days: 1
           if-no-files-found: error
+      - name: Close a remaining browser and report its credential-free outcome
+        if: always()
+        run: |
+          route_dir="$RUNNER_TEMP/airlock-route"
+          if test -f "$route_dir/phone.pid"; then
+            if ! test -f "$route_dir/phone-result.json"; then kill -TERM "$(cat "$route_dir/phone.pid")" 2>/dev/null || true; fi
+            cat "$route_dir/phone.log"
+          fi

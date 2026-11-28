@@ -1,7 +1,9 @@
 """Narrow, session-only iPhone access to a user's unlocked Mac over its agent bridge."""
 import asyncio
 import hashlib
+import hmac
 import json
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import secrets
@@ -35,6 +37,20 @@ def fingerprint(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', value):
         raise Denied('This connection has closed.')
     return hashlib.sha256(value.encode('ascii')).hexdigest()
+
+
+@dataclass
+class PhoneOffer:
+    """An owner-reviewed reservation. No grant exists until the Mac confirms these digits."""
+    id: str
+    key_hash: str
+    digits: str
+    selection: dict
+    origin: str
+    expires: float
+    seen: bool = False
+    attempts: int = 5
+    grant: dict | None = None
 
 
 class PhoneCompanion:
@@ -82,35 +98,120 @@ class PhoneCompanion:
             return {'revoked':True}
         if action != 'phone-create' or set(body) != {'selection','approved'} or body['approved'] is not True:
             raise Denied('Review the iPhone connection first.')
-        scope = selected_scope(self.g, body['selection'])
+        return self.create(self.review(body['selection']))
+
+    def review(self, selection):
+        scope = selected_scope(self.g, selection)
         if scope['compute']:
             raise Denied('Choose only shareable excerpts for the phone.')
+        return scope
+
+    def prepare(self, selection, origin, check):
+        self.review(selection)
+        with self.lock:
+            secret = secrets.token_urlsafe(32)
+            # Sample uniformly from the eight-digit codes excluding the generic HTTPS proof.
+            number = secrets.randbelow(99_999_999)
+            if number >= int(check.code):
+                number += 1
+            digits = f'{number:08d}'
+            offer = PhoneOffer(secrets.token_hex(16), fingerprint(secret), digits, selection.copy(), origin,
+                               min(self.g.clock() + PAIR_TTL, check.expires))
+            self.g._phone_offer = offer
+            return {'id':offer.id, 'url':origin + '/phone#pair=' + secret, 'expires':offer.expires,
+                    'verification_required':True}
+
+    def confirm(self, identifier, code, origin, verify_bridge):
+        with self.lock:
+            offer = getattr(self.g, '_phone_offer', None)
+            if not offer or offer.id != identifier or offer.origin != origin or self.g.clock() >= offer.expires:
+                raise Denied('This pairing link expired or was replaced. Create a new link.')
+            if not isinstance(code, str) or not re.fullmatch(r'[0-9]{8}',code):
+                raise Denied('Enter the eight digits shown on your iPhone.')
+            if not offer.seen or not hmac.compare_digest(offer.digits, code):
+                if not offer.grant:
+                    offer.attempts -= 1
+                    if offer.attempts <= 0:
+                        self.g._phone_offer = None
+                        raise Denied('Too many incorrect codes. Create a new pairing link.')
+                raise Denied('Code did not match. Check the digits in Safari on this iPhone.')
+            if offer.grant:
+                with self.g.store.transaction() as data:
+                    self._prune(data)
+                if not any(entry['id'] == offer.grant['id'] for entry in self.sessions.values()):
+                    raise Denied('This iPhone connection has closed. Create a new pairing link.')
+            else:
+                scope = self.review(offer.selection)
+                verify_bridge()
+                offer.grant = self.create(scope, offer)
+            return dict(offer.grant)
+
+    def cancel(self, identifier):
+        with self.lock, self.g.store.transaction() as data:
+            offer = getattr(self.g, '_phone_offer', None)
+            if offer and offer.id == identifier:
+                self.g._phone_offer = None
+                if not offer.grant:
+                    return {'cancelled':True}
+                identifier = offer.grant['id']
+            waiting = any(entry['id'] == identifier and not entry['session'] for entry in self.sessions.values())
+            if waiting:
+                grant = data['grants'].get(identifier)
+                if grant and not grant['revoked']:
+                    grant['revoked'] = True
+                    self.g.audit(data, grant, 'iphone', 'cancelled')
+                self._prune(data)
+            return {'cancelled':waiting}
+
+    def exchange(self, secret, origin, from_edge):
+        with self.lock:
+            offer = getattr(self.g, '_phone_offer', None)
+            if (offer and not offer.grant and offer.origin == origin and self.g.clock() < offer.expires
+                    and hmac.compare_digest(fingerprint(secret), offer.key_hash)):
+                if not from_edge:
+                    raise Denied('Open the private pairing link through the public HTTPS bridge.')
+                result = {'verification_code':offer.digits, 'expires':offer.expires}
+                if not offer.seen:
+                    # Spend the scanned link now. Only this tab can finish the exchange
+                    # after the owner confirms the digits, even if the QR is copied.
+                    result['continuation'] = secrets.token_urlsafe(32)
+                    offer.key_hash = fingerprint(result['continuation'])
+                    offer.seen = True
+                return result
+            return self.access(secret, origin, True)
+
+    def create(self, scope, offer=None):
         with self.lock:
             with self.g.store.transaction() as d:
                 self._prune(d)
                 config = dict(d.get('remote_bridge', {}))
-                if not bridge_ready(config):
+                if not bridge_ready(config) or (offer and offer.origin != config.get('origin')):
                     raise Denied('Verify or enable the HTTPS bridge before pairing.')
+                if offer and self.g.clock() >= offer.expires:
+                    raise Denied('The pairing link expired. Create a new link.')
                 if len(self.sessions) >= 8:
                     raise Denied('Revoke an existing phone connection before pairing another.')
             grant = self.g.create(agent='mcp', purpose='iPhone companion', views=[], mode='automatic',
                                   approved=True, lifetime=SESSION_TTL, max_calls=CALL_BUDGET)
             try:
                 AgentMemory(self.g).configure(grant['id'], **scope)
-                code = secrets.token_urlsafe(32)
-                deadline = self.g.clock() + PAIR_TTL
+                code = None if offer else secrets.token_urlsafe(32)
+                deadline = offer.expires if offer else self.g.clock() + PAIR_TTL
                 with self.g.store.transaction() as d:
                     if d.get('remote_bridge') != config:
                         raise Denied('The HTTPS bridge changed. Pair again.')
                     d['grants'][grant['id']].update(cloud_client='iphone', display_name='iPhone',
                                                     cloud_origin=config['origin'])
                 # Only the internal server knows the gateway token. The phone receives a narrow session.
-                self.sessions[fingerprint(code)] = {'id':grant['id'], 'token':grant['token'],
+                self.sessions[offer.key_hash if offer else fingerprint(code)] = {'id':grant['id'], 'token':grant['token'],
                                                     'deadline':deadline, 'session':False}
             except Exception:
                 self.g.revoke(grant['id'])
                 raise
-            return {'id':grant['id'], 'url':config['origin'] + '/phone#pair=' + code, 'expires':deadline}
+            result = {'id':grant['id'], 'expires':deadline}
+            if code:
+                result['url'] = config['origin'] + '/phone#pair=' + code
+            return result
 
     def access(self, secret, origin, pair=False):
         key = fingerprint(secret)
@@ -165,7 +266,13 @@ async def phone_response(active, req):
         config = dict(d.get('remote_bridge', {}))
     origin = config.get('origin','')
     if not bridge_ready(config):
-        return JSONResponse({'closed':True}, status_code=503, headers=HEADERS)
+        offer = getattr(gateway, '_phone_offer', None)
+        if not (config.get('enabled') and config.get('mode') == 'temporary' and offer
+                and offer.origin == origin and gateway.clock() < offer.expires
+                and (path in ASSETS or path == '/phone/pair')):
+            if config.get('mode') == 'temporary':
+                return Response(status_code=404, headers=HEADERS)
+            return JSONResponse({'closed':True}, status_code=503, headers=HEADERS)
     if req.headers.get('host') != urlsplit(origin).netloc or req.headers.get('origin') not in (None,origin):
         return Response(status_code=403, headers=HEADERS)
     if path in ASSETS:
@@ -190,7 +297,8 @@ async def phone_response(active, req):
             return Response(status_code=400, headers=HEADERS)
         phone = PhoneCompanion(gateway)
         if path == '/phone/pair':
-            result = await asyncio.to_thread(phone.access, args['code'], origin, True)
+            from_edge = bool(re.fullmatch(r'[a-fA-F0-9]{8,32}-[A-Za-z0-9]{2,10}', req.headers.get('cf-ray','')))
+            result = await asyncio.to_thread(phone.exchange, args['code'], origin, from_edge)
         else:
             token = req.headers.get('authorization', '')
             if not token.startswith('Bearer '):
@@ -204,7 +312,7 @@ async def phone_response(active, req):
             result = await asyncio.to_thread(phone.operate, path, args, secret, origin)
         if active() is not gateway:
             return Response(status_code=403, headers=HEADERS)
-        return JSONResponse(result, headers=HEADERS)
+        return JSONResponse(result, status_code=202 if 'verification_code' in result else 200, headers=HEADERS)
     except Denied as error:
         return JSONResponse({'error':str(error)}, 403, headers=HEADERS)
     except (ValueError, RecursionError):

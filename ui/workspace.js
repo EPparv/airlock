@@ -102,7 +102,7 @@ function facts(pairs) {
 function details(parent, title, body, open = false) {
   const d = el('details', null, 'details');
   d.open = open;
-  const content = el('div');
+  const content = el('div', null, 'action-flow');
   put(d, el('summary', title), content);
   parent.append(d);
   if (typeof body === 'function') body(content);
@@ -201,6 +201,7 @@ function modal(title) {
   $('dialog-error').hidden = true;
   const f = el('div', null, 'form');
   $('dialog-content').replaceChildren(f);
+  $('dialog-content').scrollTop = 0;
   if (!d.open) {
     if (d.showModal) d.showModal();
     else d.setAttribute('open', '');
@@ -436,7 +437,7 @@ async function render(navigated = true) {
   root.className = key === 'home' ? 'home' : '';
   const shell = el('div', null, key === 'home' ? 'home-inner' : 'page');
   const bar = key === 'home' ? null : head(shell, cfg.title, cfg.parent);
-  const body = el('div');
+  const body = el('div', null, key === 'home' ? '' : 'action-flow');
   shell.append(body);
   root.replaceChildren(shell);
   if (navigated) {

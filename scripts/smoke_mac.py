@@ -157,6 +157,9 @@ def check(app, cached_runtime=None, window_probe=None):
             api('test-disconnect');call(test_entry,'get_private_context',{'query':'Cypress'},denied=True)
             # Now explicitly opt into a fresh personal workspace, using fictional data.
             canary.unlink()
+            if window_probe:
+                subprocess.run([binary,'--data-dir',base,'--profile-home',home,'--no-update-check',
+                                '--test-pairing-layout'],env=env,check=True,timeout=100)
             personal_owner=api('open-personal',{'approved':True})['url'].split('#')[1];personal_initialized=True
             assert personal_owner!=launch['owner_token']
             assert api('dashboard',personal=True)['counts']=={'memories':0,'skills':0}

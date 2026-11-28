@@ -310,3 +310,114 @@ def test_local_network_restrictions_keep_external_device_verification_available(
         raise httpx.ConnectError('local network unreachable', request=request)
     assert quick_tunnel.verify_route(ORIGIN, threading.Event(), LinkCheck(lambda:0),
                                      transport=httpx.MockTransport(edge), seconds=0) is False
+
+
+@pytest.fixture
+def waiting_phone(bundle):
+    gateway = bundle[0]
+    remote = configured(gateway)
+    remote.start_temporary(True, 'device')
+    with TestClient(BridgeApp(lambda: gateway, 8794), base_url=ORIGIN) as browser:
+        yield remote, browser
+    remote.close()
+
+
+def request_phone(remote, selection=None):
+    offer = remote.owner('remote-phone-prepare', {'selection':selection or {}, 'approved':True})
+    assert offer['verification_required']
+    return offer, offer['url'].split('#pair=')[1]
+
+
+def phone_exchange(browser, secret, via_edge=True):
+    headers = {'Origin':ORIGIN, 'Sec-Fetch-Site':'same-origin'}
+    if via_edge:
+        headers['CF-Ray'] = 'deadbeef12345678-IAD'
+    return browser.post('/phone/pair', headers=headers, json={'code':secret})
+
+
+def test_one_scan_confirms_only_the_tab_showing_the_owner_code(waiting_phone, bundle):
+    remote, browser = waiting_phone
+    gateway = bundle[0]
+    offer, scanned = request_phone(remote)
+    assert browser.get('/phone').status_code == 200
+    assert browser.get('/openapi.json').status_code == 404
+    assert browser.post('/phone/context', json={'query':''}).status_code == 404
+    assert phone_exchange(browser, scanned, via_edge=False).status_code == 403
+    generic_code = remote.check.code
+    with pytest.raises(Denied):
+        remote.confirm_phone(offer['id'], generic_code)
+    reply = phone_exchange(browser, scanned)
+    assert reply.status_code == 202
+    pending = reply.json()
+    assert pending['verification_code'] != generic_code and 'session' not in pending
+    assert not remote.state()['verified']
+    # A second browser with the same QR cannot see the digits or claim the approved grant.
+    with TestClient(BridgeApp(lambda: gateway,8794), base_url=ORIGIN) as second_browser:
+        assert phone_exchange(second_browser, scanned).status_code == 403
+        with pytest.raises(Denied):
+            remote.confirm_phone(offer['id'], generic_code)
+        with gateway.store.transaction() as data:
+            assert not data['grants']
+        continuation = pending['continuation']
+        assert phone_exchange(browser, continuation).json() == {
+            'expires':offer['expires'], 'verification_code':pending['verification_code']}
+        result = remote.owner('remote-phone-confirm', {'id':offer['id'], 'code':pending['verification_code']})
+        assert remote.state()['verified'] and 'url' not in result
+        assert phone_exchange(second_browser, scanned).status_code == 403
+        claimed = phone_exchange(browser, continuation)
+        assert claimed.status_code == 200 and claimed.json()['count'] == 0
+        assert remote.confirm_phone(offer['id'], pending['verification_code']) == result
+        assert remote.owner('remote-phone-cancel', {'id':offer['id']}) == {'cancelled':False}
+        assert phone_exchange(browser, continuation).status_code == 403
+        headers = {'Origin':ORIGIN,'Authorization':'Bearer '+claimed.json()['session']}
+        assert browser.post('/phone/status',headers=headers,json={}).status_code == 200
+    with gateway.store.transaction() as data:
+        serialized = str(data)
+        assert all(secret not in serialized for secret in (scanned, continuation, claimed.json()['session']))
+
+
+def test_bridge_verification_does_not_approve_the_waiting_phone(waiting_phone):
+    remote, browser = waiting_phone
+    offer, scanned = request_phone(remote)
+    pending = phone_exchange(browser, scanned).json()
+    check = remote.check
+    browser.get(check.path, headers={'CF-Ray':'decaf12345678-LHR'})
+    assert remote.confirm_temporary(check.code)['verified']
+    assert phone_exchange(browser, pending['continuation']).status_code == 202
+    assert remote.owner('remote-phone-cancel', {'id':offer['id']})['cancelled']
+    assert phone_exchange(browser, pending['continuation']).status_code == 403
+
+
+@pytest.mark.parametrize('end',['expire','replace','stop','change_selection'])
+def test_waiting_pairing_cannot_outlive_approval(waiting_phone, bundle, end):
+    remote, browser = waiting_phone
+    gateway, source, clock, *_ = bundle
+    from privacy_layer.core import digest
+    ref = ('memories','safe')
+    source.data[ref] = {'text':'Original record','device_only':False}
+    offer, scanned = request_phone(remote, {'memories:safe':digest('Original record')})
+    pending = phone_exchange(browser, scanned).json()
+    if end == 'expire':
+        clock[0] = offer['expires']
+    elif end == 'replace':
+        request_phone(remote)
+    elif end == 'stop':
+        remote.stop_temporary()
+    else:
+        source.data[ref]['text'] = 'Changed since selection'
+    with pytest.raises(Denied):
+        remote.confirm_phone(offer['id'], pending['verification_code'])
+    with gateway.store.transaction() as data:
+        assert not data['grants']
+    if end != 'change_selection':
+        assert phone_exchange(browser, pending['continuation']).status_code in (403,404,503)
+
+
+def test_direct_pairing_can_cancel_only_a_waiting_link(waiting_phone):
+    remote, browser = waiting_phone
+    remote.verify = lambda *args: True
+    assert remote.retry_temporary()['verified']
+    data = remote.owner('remote-phone-prepare', {'approved':True,'selection':{}})
+    assert not data['verification_required']
+    assert remote.owner('remote-phone-cancel', {'id':data['id']})['cancelled']
+    assert phone_exchange(browser, data['url'].split('#pair=')[1]).status_code == 403

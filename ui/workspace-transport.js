@@ -38,6 +38,16 @@ function validWorkspaceReply(action, body, data) {
     case 'workspace-open-client':
       return data.agent === body.agent && typeof data.opened === 'boolean' && typeof data.method === 'string' &&
         typeof data.message === 'string' && typeof data.id === 'string' && (!data.opened || !!data.id);
+    case 'remote-phone-prepare': {
+      if (typeof data.id !== 'string' || !data.id || !Number.isFinite(data.expires) ||
+          typeof data.verification_required !== 'boolean') return false;
+      let url;
+      try { url = new URL(data.url); } catch { return false; }
+      return url.protocol === 'https:' && !url.username && !url.password && !url.search &&
+        url.pathname === '/phone' && /^#pair=[A-Za-z0-9_-]{43}$/.test(url.hash);
+    }
+    case 'remote-phone-confirm':
+      return typeof data.id === 'string' && !!data.id && Number.isFinite(data.expires);
     case 'remote-connect':
       return ['bridge','choose'].includes(data.state) || (['created','existing'].includes(data.state) &&
         typeof data.id === 'string' && !!data.id && typeof data.handoff?.opened === 'boolean');
