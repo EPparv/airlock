@@ -9,7 +9,8 @@
     ++generation;
     session = ''; code = ''; nextQuery = '';
     byId('connected').hidden = true; byId('welcome').hidden = false;
-    byId('connect').hidden = true; byId('pair-help').textContent = 'Open Airlock on your Mac and choose Privacy & connections → Pair iPhone.';
+    byId('connect').hidden = true; byId('pair-help').hidden = false; byId('pair-help').textContent = 'Open Airlock on your Mac and choose Privacy & connections → Pair iPhone.';
+    byId('verification').hidden = true; byId('verification-code').textContent = '';
     byId('scope').textContent = ''; byId('topic').value = ''; byId('more').hidden = true;
     byId('actions').replaceChildren(); byId('records').replaceChildren();
   }
@@ -35,7 +36,7 @@
       clearTimeout(timeout);
     }
     if (version !== generation) throw Error('Connection closed.');
-    if (reply.status === 401 || (action === 'pair' && reply.status === 403)) {
+    if (reply.status === 401 || (action === 'pair' && [403,404].includes(reply.status))) {
       clear();
       throw Error('This phone connection has closed. Use Pair iPhone on your Mac to get a new link.');
     }
@@ -70,7 +71,34 @@
   byId('connect').onclick = guarded(async () => {
     let status;
     if (!session) {
-      const paired = await post('pair',{code});
+      let paired = await post('pair',{code});
+      while (paired.verification_code) {
+        if (!/^[0-9]{8}$/.test(paired.verification_code) || !Number.isFinite(paired.expires)) {
+          throw Error('Airlock returned an incomplete pairing code. Create a new link on your Mac.');
+        }
+        if (paired.continuation) {
+          if (!/^[A-Za-z0-9_-]{43}$/.test(paired.continuation)) throw Error('Create a new link on your Mac.');
+          code = paired.continuation;
+        }
+        if (byId('verification-code').textContent !== paired.verification_code) {
+          byId('verification-code').textContent = paired.verification_code;
+        }
+        byId('verification').hidden = false;
+        byId('pair-help').hidden = true;
+        byId('connect').hidden = true;
+        const version = generation;
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if (version !== generation) return;
+        try {
+          paired = await post('pair',{code});
+        } catch (error) {
+          if (code) {
+            byId('connect').textContent = 'Retry connection';
+            byId('connect').hidden = false;
+          }
+          throw error;
+        }
+      }
       if (!/^[A-Za-z0-9_-]{43}$/.test(paired.session || '')) {
         throw Error('Airlock didn’t return a phone session. Get a new pairing link on your Mac.');
       }
@@ -84,6 +112,7 @@
     if (!Number.isInteger(status.count) || !Number.isFinite(status.expires)) {
       throw Error('This Mac returned an incomplete connection status. Try connecting again.');
     }
+    byId('verification').hidden = true; byId('verification-code').textContent = '';
     byId('connected').hidden = false; byId('welcome').hidden = true;
     byId('scope').textContent = status.count + (status.count === 1 ? ' shared record' : ' shared records') +
       ' · Expires ' + new Date(status.expires * 1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});

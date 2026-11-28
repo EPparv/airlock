@@ -98,7 +98,7 @@ function hostedSignIn(host, vendor, setup, initial) {
   function showFallback(result) {
     fallback?.remove();
     if (result.opened) return;
-    fallback = el('div');
+    fallback = el('div', null, 'action-flow');
     action.after(fallback);
     if (result.retry_native) {
       note(fallback, 'Copy the link and paste it into your browser.');
@@ -137,7 +137,7 @@ async function openCloudTunnel(host, id) {
     flash(result.already_open ? result.message : 'Terminal opened. Enter your dedicated tunnel ID and restricted runtime key there.');
   } else {
     if (host.querySelector('.tunnel-command')) return;
-    const fallback = el('div', null, 'tunnel-command');
+    const fallback = el('div', null, 'tunnel-command action-flow');
     host.append(fallback);
     cloudValue(fallback, 'Terminal command', result.command, 'multiline');
     note(fallback, 'Run this command in Terminal on your Mac.');
@@ -326,6 +326,9 @@ function temporaryLinkVerification(host, state, after) {
 }
 
 addPage('remote-bridge', 'HTTPS bridge', 'remote-clients', async (host, opt) => {
+  if (opt.returnToPhone) {
+    host.closest('.page').querySelector('.back').replaceWith(button('Pair iPhone', () => go('pair-iphone'), 'back'));
+  }
   if (preview) return nativeOnly('HTTPS bridge');
   const state = await api('remote-state');
   if (state.mode === 'temporary' && state.enabled) {
@@ -341,11 +344,11 @@ addPage('remote-bridge', 'HTTPS bridge', 'remote-clients', async (host, opt) => 
       }, true)));
     return;
   }
-  if (!state.enabled) {
+  if (!state.enabled && !opt.returnToPhone) {
     note(host, 'Create a temporary Cloudflare link to test from another device or a cloud agent.');
     host.append(button('Start temporary link', () => startTemporaryLink(refresh), 'primary'));
   }
-  const manual = state.enabled ? host : details(host, 'Use my own domain');
+  const manual = state.enabled || opt.returnToPhone ? host : details(host, 'Use my own domain');
   note(manual, 'Forward your HTTPS domain to the agent bridge on this Mac.');
   manual.append(facts([['Forward to', state.upstream]]));
   const form = el('div', null, 'form');
@@ -358,7 +361,8 @@ addPage('remote-bridge', 'HTTPS bridge', 'remote-clients', async (host, opt) => 
   note(form, 'The proxy can see released results and credentials. Forward only the bridge port.');
   formAction(form, 'Save and enable', async () => {
     await api('remote-configure', {origin: origin.value.trim(), port: Number(port.value), enabled: true});
-    if (opt.resume) await connectRemoteNow(opt.resume);
+    if (opt.returnToPhone) await go('pair-iphone');
+    else if (opt.resume) await connectRemoteNow(opt.resume);
     else await go('remote-clients');
   });
   if (state.enabled) form.append(button('Pause HTTPS access', async () => {

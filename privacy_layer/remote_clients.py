@@ -320,7 +320,8 @@ class BridgeApp:
         if gateway is not None:
             with gateway.store.transaction() as data:
                 mode = data.get('remote_bridge', {})
-            if mode.get('mode') == 'temporary' and not mode.get('verified'):
+            if (mode.get('mode') == 'temporary' and not mode.get('verified')
+                    and path != '/phone' and not path.startswith('/phone/')):
                 check = getattr(gateway, '_temporary_link_check', None)
                 if mode.get('enabled') and check is not None:
                     return check.response(req, mode['origin'], self.port)
@@ -465,6 +466,10 @@ class RemoteClients:
                 'listening': bool(self.listener.thread and self.listener.thread.is_alive() and self.listener.port == port)}
 
     def clear_temporary(self):
+        from .phone_companion import PhoneCompanion
+        if getattr(self.g, '_phone_offer', None):
+            with PhoneCompanion(self.g).lock:
+                self.g._phone_offer = None
         with self.g.store.transaction() as data:
             config = data.get('remote_bridge', {})
             if config.get('mode') != 'temporary':
@@ -828,10 +833,37 @@ class RemoteClients:
             self.g.revoke(identifier)
             raise
 
+    def prepare_phone(self, selection, approved):
+        from .phone_companion import PhoneCompanion
+        if approved is not True:
+            raise Denied('Review the iPhone connection first.')
+        with self.lock:
+            state = self.state()
+            if self.closed or not state['enabled'] or not state['listening']:
+                raise Denied('Start the HTTPS bridge before pairing.')
+            phone = PhoneCompanion(self.g)
+            if state['mode'] != 'temporary' or state['verified']:
+                return {**phone.owner('phone-create', {'selection':selection, 'approved':True}),
+                        'verification_required':False}
+            return phone.prepare(selection, state['origin'], self.active_check())
+
+    def confirm_phone(self, identifier, code):
+        from .phone_companion import PhoneCompanion
+        with self.lock:
+            state = self.state()
+            if self.closed or not state['enabled'] or not state['listening'] or state['mode'] != 'temporary':
+                raise Denied('This temporary link has closed. Start a new link.')
+            def verify_bridge():
+                if not state['verified']:
+                    self.active_check()
+                    self.enable_verified()
+            return PhoneCompanion(self.g).confirm(identifier, code, state['origin'], verify_bridge)
+
     def owner(self, action, body):
         schema = {'remote-state': (), 'remote-quick-start': ('approved',), 'remote-quick-stop': (), 'remote-configure': ('origin', 'port', 'enabled'),
                   'remote-create': ('vendor', 'lifetime', 'max_calls')}
-        schema.update({'remote-quick-confirm':('code',), 'remote-quick-retry':(),
+        schema.update({'remote-phone-prepare':('selection','approved'), 'remote-phone-confirm':('id','code'),
+                       'remote-phone-cancel':('id',), 'remote-quick-confirm':('code',), 'remote-quick-retry':(),
                        'remote-connect':('vendor','approved'), 'remote-open-provider':('vendor','setup'),
                        'remote-open-hosted':('vendor',),
                        'remote-ironclaw-host':('origin','setup'), 'remote-tunnel-helper':('open_download',), 'remote-open-tunnel':('id',), 'remote-connect-dot':('tunnel_id','runtime_key','approved')})
@@ -843,6 +875,13 @@ class RemoteClients:
             raise Denied('Invalid cloud connection request.')
         if action == 'remote-state':
             return self.state()
+        if action == 'remote-phone-prepare':
+            return self.prepare_phone(**body)
+        if action == 'remote-phone-confirm':
+            return self.confirm_phone(body['id'], body['code'])
+        if action == 'remote-phone-cancel':
+            from .phone_companion import PhoneCompanion
+            return PhoneCompanion(self.g).cancel(body['id'])
         if action == 'remote-connect':
             return self.connect(**body)
         if action == 'remote-ironclaw-host':

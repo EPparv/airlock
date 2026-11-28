@@ -1,3 +1,9 @@
+# Airlock 0.11.10
+
+Pair your iPhone with one QR scan. Select the records on your Mac, choose **Create pairing link**, then scan and tap **Connect to Mac** in Safari. If the temporary link needs verification, enter the eight digits from Safari on your Mac and choose **Approve iPhone**. The same Safari tab completes the connection.
+
+Workspace buttons have more space between them and wrap in narrow windows. Pairing dialogs fit shorter windows.
+
 # Airlock 0.11.9
 
 The Muse setup request includes your public schema address. Paste the request into Muse, then enter the separate token in its secure credential field. After importing the private JSON configuration into Manus, use **Copy status request** to test the connection.

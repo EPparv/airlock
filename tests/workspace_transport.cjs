@@ -80,3 +80,14 @@ test('unlock follows only the current owner port and the explicit personal route
     assert.throws(() => page.hash(address), hasKind('response'));
   }
 });
+
+test('iPhone setup accepts only a complete pairing offer and never treats a bridge verification URL as one', async () => {
+  const offer = {id:'offer', expires:300, verification_required:true, url:'https://bridge.example/phone#pair='+'x'.repeat(43)};
+  const page = transport(local, async () => Response.json(offer));
+  assert.deepEqual(await page.request('remote-phone-prepare', {}, 'owner'), offer);
+  for (const invalid of [{...offer,verification_required:undefined},
+    {...offer,url:'https://bridge.example/link-check/example'}, {...offer,url:'https://bridge.example/phone#pair=wrong'}]) {
+    const bad = transport(local, async () => Response.json(invalid));
+    await assert.rejects(bad.request('remote-phone-prepare', {}, 'owner'), hasKind('response'));
+  }
+});

@@ -363,7 +363,8 @@ h3 {
 }
 
 .page-head {
-  margin-bottom: 26px
+  margin-bottom: 26px;
+  flex-wrap: wrap
 }
 
 .page-head h1 {
@@ -425,26 +426,47 @@ h3 {
   font-size: 23px;
   font-weight: 400;
   color: var(--sub);
-  padding: 0 6px
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  padding: 0
+}
+
+.action-flow:has(> :is(.primary, .secondary, .danger, .plain)) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 12px
+}
+
+.action-flow > :not(.primary, .secondary, .danger, .plain) {
+  flex: 0 0 100%;
+  min-width: 0
+}
+
+.action-flow > :is(.primary, .secondary, .danger, .plain),
+.buttons > :is(button, a),
+.row-buttons > :is(button, a),
+.toolbar > :is(button, a) {
+  max-width: 100%;
+  overflow-wrap: anywhere
 }
 
 .buttons,
 .toolbar,
 .row-buttons {
-  flex-wrap: wrap
+  flex-wrap: wrap;
+  gap: 10px 12px
 }
 
 .buttons {
   margin-top: 17px
 }
 
-.row-buttons {
-  gap: 8px
-}
-
 .toolbar {
-  margin: 0 0 16px;
-  gap: 8px
+  margin: 0 0 16px
 }
 
 .entry,
@@ -498,11 +520,15 @@ h3 {
 
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 15px
 }
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 5px;
   font-size: 13px;
   font-weight: 530
@@ -659,26 +685,41 @@ pre {
 }
 
 .sheet-head {
-  margin-bottom: 19px
+  padding: var(--sheet-padding) var(--sheet-padding) 12px;
+  flex: none
 }
 
 .sheet-head h2 {
-  font-size: 21px
+  font-size: 21px;
+  min-width: 0;
+  overflow-wrap: anywhere
 }
 
 dialog {
-  box-sizing: border-box;
+  --sheet-padding: clamp(16px, 4vw, 24px);
   background: var(--paper);
   color: var(--ink);
   width: min(470px, calc(100% - 28px));
-  max-height: 85vh;
-  max-height: 85dvh;
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 24px;
+  padding: 0;
   margin: auto;
   box-shadow: 0 12px 46px #0002;
-  overflow: auto
+  overflow: hidden
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column
+}
+
+#dialog-content {
+  min-height: 0;
+  padding: 6px var(--sheet-padding) var(--sheet-padding);
+  overflow: auto;
+  overscroll-behavior: contain
 }
 
 dialog::backdrop {
@@ -690,6 +731,14 @@ dialog::backdrop {
   color: var(--danger);
   font-size: 13px;
   margin-top: 10px
+}
+
+#dialog-error:not([hidden]) {
+  margin: 0;
+  padding: 0 var(--sheet-padding) var(--sheet-padding);
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere
 }
 
 #notice {
@@ -708,9 +757,14 @@ dialog::backdrop {
   box-shadow: 0 3px 14px #0002
 }
 
-.form>.primary,
-.form>.secondary {
+.form > :is(.primary, .secondary, .danger, .plain) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   justify-self: start
+}
+
+.form > .buttons {
+  margin-top: 0
 }
 
 .form .hint {
@@ -766,18 +820,14 @@ dialog::backdrop {
   .search {
     font-size: 16px
   }
+}
 
-  .sheet-head {
-    margin-bottom: 16px
+@media (pointer: coarse) {
+  :is(.primary, .secondary, .danger, .plain, .back, .icon-button) {
+    min-height: 44px
   }
-
-  dialog {
-    padding: 19px
-  }
-
-  .buttons .primary,
-  .buttons .secondary {
-    min-height: 38px
+  .icon-button {
+    min-width: 44px
   }
 }
 
@@ -796,13 +846,28 @@ dialog::backdrop {
   }
 }
 
+.pair-qr:empty {
+  display: none
+}
+
+.action-flow > .pair-code {
+  flex: 0 1 auto
+}
+
 .pair-code {
   display: block;
-  width: min(232px,100%);
-  margin: 12px auto;
+  width: min(232px, 100%);
+  height: auto;
+  margin: 0 auto;
   background: #fff;
   image-rendering: pixelated;
   box-sizing: border-box;
+}
+
+@media (max-height: 540px) {
+  dialog .pair-code {
+    width: min(200px, 100%)
+  }
 }
 
 .agent-search {

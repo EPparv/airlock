@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -106,22 +107,90 @@ def poll_public(url, accept, seconds, label):
     raise Failure(label + ' timed out (' + last + ')')
 
 
+def prepare_witness(directory):
+    # Only the Ubuntu runner possesses this key. Neither the pairing link nor
+    # any agent credential is published in plaintext as a workflow artifact.
+    key = directory / 'witness.private'
+    subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out',key],
+                   check=True,stderr=subprocess.DEVNULL)
+    key.chmod(0o600)
+    public_key = subprocess.check_output(['openssl','pkey','-in',key,'-pubout'],text=True)
+    write(directory, 'ready.json', {'public_key':public_key})
+
+
+def seal(recipient, payload):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    ciphertext = recipient.encrypt(json.dumps(payload).encode(), padding.OAEP(
+        mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    return base64.b64encode(ciphertext).decode('ascii')
+
+
+def open_sealed(directory, ciphertext):
+    clear = subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',directory/'witness.private',
+                                    '-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
+                                    '-pkeyopt','rsa_mgf1_md:sha256'],
+                                   input=base64.b64decode(ciphertext,validate=True),stderr=subprocess.DEVNULL)
+    return json.loads(clear)
+
+
+def phone_witness(directory, offer, origin):
+    from playwright.sync_api import expect, sync_playwright
+
+    # Wait for public DNS first; the browser below visits the private QR URL
+    # exactly once. A public link-check page alone can never complete this test.
+    def verification_digits(status, body):
+        matched = CODE.search(body) if status == 200 else None
+        return matched.group(1).decode('ascii') if matched else None
+    link_digits = poll_public(offer['url'], verification_digits, 225, 'External challenge')
+    phone = open_sealed(directory, offer['sealed_phone'])
+    require(phone['nonce'] == offer['nonce']
+            and re.fullmatch(re.escape(origin) + r'/phone#pair=[A-Za-z0-9_-]{43}', phone['url']),
+            'Private phone offer does not belong to this run')
+    require(public_fetch(origin + '/phone/status', b'{}')[0] != 200,
+            'An unpaired browser received phone status')
+    chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    require(chrome, 'Chromium is unavailable on the witness runner')
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=chrome)
+        page = browser.new_page(viewport={'width':390,'height':844}, has_touch=True)
+        page.goto(phone['url'],wait_until='domcontentloaded')
+        page.locator('#connect').click()
+        digits = page.locator('#verification-code')
+        expect(digits).to_have_text(re.compile(r'^[0-9]{8}$'), timeout=20000)
+        require(page.url == origin + '/phone', 'Pairing secret remained in the address bar')
+        # A second browser with the original QR cannot claim the waiting tab.
+        peer = playwright.request.new_context(extra_http_headers={'Origin':origin, 'Sec-Fetch-Site':'same-origin'})
+        try:
+            ordinary = peer.post(origin + '/phone/pair', data={'code':link_digits}, max_redirects=0)
+            require(ordinary.status == 403, 'A public link check could be used to pair an iPhone')
+            qr_code = urlsplit(phone['url']).fragment.removeprefix('pair=')
+            replay = peer.post(origin + '/phone/pair', data={'code':qr_code}, max_redirects=0)
+            require(replay.status == 403, 'A second client could redeem the already-scanned QR')
+        finally:
+            peer.dispose()
+        write(directory, 'proof.json', {'nonce':offer['nonce'], 'code':digits.inner_text().strip()})
+        print('External phone reached the pending bridge and displayed its code.', flush=True)
+        # No new navigation, tap, session token, or pairing link from the Mac.
+        expect(page.locator('#scope')).to_contain_text('1 shared record', timeout=180000)
+        page.locator('#search-form button').click()
+        items = page.locator('#records li')
+        expect(items).to_have_count(1)
+        text = items.inner_text()
+        require('Cypress' in text and 'Thursday' in text and 'robin@example.test' not in text,
+                'The original phone did not read just its filtered fixture record')
+        page.locator('#disconnect').click()
+        expect(page.locator('#notice')).to_have_text('Disconnected.')
+        expect(page.locator('#records')).to_be_empty()
+        browser.close()
+    write(directory, 'phone-result.json', {'nonce':offer['nonce'], 'disconnected':True})
+    print('The same browser tab paired after Mac approval, read its selected record and disconnected.')
+
+
 def witness(directory, discovery=False):
     offer, origin = checked_offer(directory)
     if not discovery:
-        def code(status, body):
-            matched = CODE.search(body) if status == 200 else None
-            return matched.group(1).decode('ascii') if matched else None
-        value = poll_public(offer['url'], code, 225, 'External challenge')
-        # Only this runner ever sees the private key. All uploaded artifacts are
-        # individual allowlisted files. The Mac receives the public half.
-        private_key=directory/'witness.private'
-        subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out',private_key],
-                       check=True,stderr=subprocess.DEVNULL)
-        private_key.chmod(0o600)
-        public_key=subprocess.check_output(['openssl','pkey','-in',private_key,'-pubout'],text=True)
-        write(directory, 'proof.json', {'nonce':offer['nonce'], 'code':value, 'public_key':public_key})
-        print('Second device read the eight-digit challenge over public HTTPS.')
+        phone_witness(directory, offer, origin)
         return
     def valid_schema(status, body):
         if status != 200:
@@ -152,14 +221,10 @@ def witness(directory, discovery=False):
     require(public_fetch(origin + '/api/workspace-state')[0] == 404, 'Owner route was visible')
     require(public_fetch(origin + '/v1/privacy_status', b'{}')[0] == 401, 'Missing credential was accepted')
     sealed=read(directory,'sealed.json')
-    private_key=directory/'witness.private'
     try:
-        clear=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',private_key,'-pkeyopt','rsa_padding_mode:oaep',
-                                      '-pkeyopt','rsa_oaep_md:sha256','-pkeyopt','rsa_mgf1_md:sha256'],
-                                     input=base64.b64decode(sealed['ciphertext'],validate=True),stderr=subprocess.DEVNULL)
+        calls = open_sealed(directory, sealed['ciphertext'])
     finally:
-        private_key.unlink(missing_ok=True)
-    calls=json.loads(clear)
+        (directory/'witness.private').unlink(missing_ok=True)
     require(calls['nonce']==offer['nonce'], 'External status request did not match this run')
     rpc={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'privacy_status','arguments':{}}}
     for route,payload,token in [('/v1/privacy_status',{},calls['rest']),('/mcp',rpc,calls['mcp'])]:
@@ -170,7 +235,9 @@ def witness(directory, discovery=False):
             result=json.loads(result['result']['content'][0]['text'])
         require(result['execution']['status']=='success' and result['scope_selection']['records']==[],
                 'External status response was unsuccessful or had a nonempty scope')
-    write(directory, 'witness.json', {'nonce':offer['nonce'], 'authenticated_status':True})
+    phone = wait_for_file(directory, 'phone-result.json', 65)
+    require(phone == {'nonce':offer['nonce'], 'disconnected':True}, 'External phone check did not finish')
+    write(directory, 'witness.json', {'nonce':offer['nonce'], 'authenticated_status':True, 'phone':True})
     print('Independent runner completed authenticated REST and MCP status calls over public HTTPS.')
 
 
@@ -184,10 +251,18 @@ class EmptySources:
 
 def host(directory):
     import httpx
-    from privacy_layer.core import Gateway, EncryptedStore
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from privacy_layer.core import Gateway, EncryptedStore, digest
+    from phone_fixture import FictionalSources
+
+    key = read(directory, 'ready.json')['public_key']
+    recipient = serialization.load_pem_public_key(key.encode('ascii'))
+    require(isinstance(recipient,rsa.RSAPublicKey) and recipient.key_size==3072, 'Invalid external witness key')
     from privacy_layer.remote_clients import RemoteClients, set_active_gateway
     with tempfile.TemporaryDirectory(prefix='airlock-ci-empty-') as folder:
-        gateway = Gateway(EncryptedStore(Path(folder)/'empty.enc', secrets.token_bytes(32)), EmptySources())
+        sources = FictionalSources()
+        gateway = Gateway(EncryptedStore(Path(folder)/'fixture.enc', secrets.token_bytes(32)), sources)
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             port = s.getsockname()[1]
@@ -200,23 +275,22 @@ def host(directory):
             print('Starting pinned Cloudflare helper and checking the agent-only listener.')
             state = remote.owner('remote-quick-start', {'approved':True, 'verification_method':'device'})
             require(not state['verified'] and state['verification'], 'Temporary link was not awaiting device verification')
-            write(directory, 'offer.json', {'url':state['verification']['url'], 'nonce':nonce})
+            selection = {'memories:schedule':digest(sources.read('memories','schedule')['text'])}
+            phone = remote.owner('remote-phone-prepare', {'selection':selection, 'approved':True})
+            require(phone['verification_required'], 'Mac did not prepare a pending phone')
+            write(directory, 'offer.json', {'url':state['verification']['url'], 'nonce':nonce,
+                                            'sealed_phone':seal(recipient, {'nonce':nonce, 'url':phone['url']})})
             offer, origin = checked_offer(directory)
             require(state['origin'] == origin, 'Origin mismatch')
             print('Waiting for a challenge response from the independent device.')
             proof = wait_for_file(directory, 'proof.json', 420)
             require(proof.get('nonce') == nonce and re.fullmatch('[0-9]{8}', str(proof.get('code'))), 'Invalid returned proof')
-            require(remote.owner('remote-quick-confirm', {'code':proof['code']})['verified'], 'Device confirmation failed')
-            print('Mac owner confirmed the code returned by the external device.')
-            from cryptography.hazmat.primitives import hashes, serialization
-            from cryptography.hazmat.primitives.asymmetric import padding, rsa
-            recipient=serialization.load_pem_public_key(proof['public_key'].encode('ascii'))
-            require(isinstance(recipient,rsa.RSAPublicKey) and recipient.key_size==3072, 'Invalid external witness key')
+            confirmation = remote.owner('remote-phone-confirm', {'id':phone['id'], 'code':proof['code']})
+            require(confirmation['id'] and remote.state()['verified'], 'Phone confirmation failed')
+            print('Mac owner verified and approved the original phone connection.')
             grants={name:remote.create(vendor,300,1) for name,vendor in [('rest','muse'),('mcp','custom')]}
             witness_payload={'nonce':nonce, **{name:grant['credential'] for name,grant in grants.items()}}
-            ciphertext=recipient.encrypt(json.dumps(witness_payload).encode(),
-                padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
-            write(directory,'sealed.json',{'ciphertext':base64.b64encode(ciphertext).decode('ascii')})
+            write(directory,'sealed.json',{'ciphertext':seal(recipient,witness_payload)})
             # Some managed Mac runners cannot resolve freshly allocated names.
             # The independent witness must still verify the public endpoint in both cases.
             try:
@@ -239,11 +313,11 @@ def host(directory):
                             and json.loads(response.json()['result']['content'][0]['text'])['execution']['status'] == 'success',
                             'Synthetic MCP grant failed for ' + vendor)
                 from privacy_layer.phone_companion import PhoneCompanion
-                phone = PhoneCompanion(gateway).owner('phone-create', {'selection':{},'approved':True})
+                empty_phone = PhoneCompanion(gateway).owner('phone-create', {'selection':{},'approved':True})
                 # When the Mac's own resolver cannot reach the new name, preserve the
                 # browser's public Host and Origin on our local request to its bridge.
                 headers = {'Host':urlsplit(origin).netloc, 'Origin':origin, 'Sec-Fetch-Site':'same-origin'}
-                code = urlsplit(phone['url']).fragment.removeprefix('pair=')
+                code = urlsplit(empty_phone['url']).fragment.removeprefix('pair=')
                 response = client.post('/phone/pair', json={'code':code}, headers=headers)
                 require(response.status_code == 200, 'Empty phone pairing failed')
                 headers['Authorization'] = 'Bearer ' + response.json()['session']
@@ -258,7 +332,11 @@ def host(directory):
                 require(client.post('/v1/privacy_status', json={}, headers=auth).status_code == 401, 'Revocation failed')
             print('Scoped REST, three MCP grants, phone pairing, cross-origin rejection and revocation passed over ' + ('public HTTPS.' if use_public else 'Mac loopback.'))
             acknowledgement = wait_for_file(directory, 'witness.json', 240)
-            require(acknowledgement == {'nonce':nonce,'authenticated_status':True}, 'External status acknowledgement failed')
+            require(acknowledgement == {'nonce':nonce,'authenticated_status':True,'phone':True}, 'External status acknowledgement failed')
+            with gateway.store.transaction() as data:
+                receipt = data['grants'][confirmation['id']]
+                require(receipt['revoked'] and receipt.get('last_context_read') is not None,
+                        'Mac did not record the original phone reading and disconnecting')
             for grant in grants.values():
                 receipt=next(g for g in gateway.list_grants() if g['id']==grant['id'])
                 require(receipt['last_call'] is not None and receipt['remaining']==0,'Missing external tool call receipt')
@@ -297,7 +375,7 @@ def artifact(run_directory, name, peer, seconds):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode', choices=['host','witness','discovery','wait-file','wait-artifact'])
+    p.add_argument('mode', choices=['host','prepare-witness','witness','discovery','wait-file','wait-artifact'])
     p.add_argument('directory', type=Path)
     p.add_argument('--name')
     p.add_argument('--peer')
@@ -309,6 +387,8 @@ def main():
         if args.mode == 'host':
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
             host(args.directory)
+        elif args.mode == 'prepare-witness':
+            prepare_witness(args.directory)
         elif args.mode in ('witness','discovery'):
             witness(args.directory, args.mode == 'discovery')
         elif args.mode == 'wait-file':
@@ -319,7 +399,7 @@ def main():
         # Keep hostname, proof and all credentials out of logs even on failure.
         detail = str(e) if isinstance(e, Failure) else type(e).__name__
         print('Temporary HTTPS acceptance: ' + detail, file=sys.stderr)
-        if args.mode == 'host':
+        if args.mode in ('host','witness'):
             write(args.directory, 'failed.json', {'failed':True})
         return 1
     return 0

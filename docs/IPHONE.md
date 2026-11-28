@@ -16,7 +16,7 @@ To test access to memories in your encrypted iPhone vault, use fictional records
 
 Safari stores the vault as encrypted website data on this device. Clearing that website’s data deletes it. Private Browsing can discard it when the session ends. Keep the passphrase somewhere you control.
 
-**With your Mac**, open **Privacy & connections → Pair iPhone** in the running Mac app. Enable the HTTPS bridge, then open the one-time pairing link in Safari. The page at that link checks the permissions issued by the Mac. It has a separate origin and serves a different purpose from the iPhone-local vault. Keep the Mac awake and Airlock unlocked during the test.
+**With your Mac**, open **Privacy & connections → Pair iPhone**, select the records to share and choose **Create pairing link**. Scan the QR and tap **Connect to Mac** in Safari. If Safari shows eight digits, enter them on the Mac and choose **Approve iPhone**. Keep that tab open to use the records you selected. Keep the Mac awake and Airlock unlocked during the test.
 
 See [Pair an iPhone to your Mac](IPHONE_COMPANION.md) for the exact sequence.
 
