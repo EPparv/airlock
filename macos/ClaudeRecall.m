@@ -53,14 +53,18 @@ static id ClaudeSettingsArea(id app) {
     });
 }
 
-static id ClaudeWait(id (^lookup)(void)) {
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+static id ClaudeWaitFor(NSTimeInterval timeout, NSTimeInterval interval, id (^lookup)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     do {
         id result = lookup();
         if (result) return result;
-        [NSThread sleepForTimeInterval:0.15];
+        if (deadline.timeIntervalSinceNow > 0) [NSThread sleepForTimeInterval:interval];
     } while (deadline.timeIntervalSinceNow > 0);
     return nil;
+}
+
+static id ClaudeWait(id (^lookup)(void)) {
+    return ClaudeWaitFor(5, 0.15, lookup);
 }
 
 static BOOL ClaudePress(id node) {
@@ -221,19 +225,37 @@ static NSString *ClaudeInstallRecall(pid_t pid) {
     return confirmed ? nil : @"Check whether Claude saved the instruction, then retry.";
 }
 
-static void ConfigureClaudeRecall(void (^finish)(NSString *)) {
-    if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES})) {
-        finish(@"Allow Airlock in macOS Accessibility settings, then retry, or copy the instruction below.");
-        return;
-    }
-    NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:ClaudeBundleID];
-    if (!url) { finish(@"Install Claude Desktop before setting up automatic recall."); return; }
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration]
+static void OpenClaudeForRecall(NSURL *url, void (^finish)(NSString *)) {
+    NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+    configuration.activates = YES;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration
         completionHandler:^(NSRunningApplication *app, NSError *error) {
-            if (error || ![app.bundleIdentifier isEqual:ClaudeBundleID]) { finish(@"Claude Desktop could not open."); return; }
+            if (error || ![app.bundleIdentifier isEqual:ClaudeBundleID]) {
+                dispatch_async(dispatch_get_main_queue(), ^{ finish(@"Claude Desktop could not open."); });
+                return;
+            }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 NSString *message = ClaudeInstallRecall(app.processIdentifier);
                 dispatch_async(dispatch_get_main_queue(), ^{ finish(message); });
             });
         }];
+}
+
+static void ConfigureClaudeRecall(void (^finish)(NSString *)) {
+    NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:ClaudeBundleID];
+    if (!url) { finish(@"Install Claude Desktop before setting up automatic recall."); return; }
+    if (AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES})) {
+        OpenClaudeForRecall(url, finish);
+        return;
+    }
+    // The first trust check returns before macOS displays its permission dialog.
+    // Keep the user's original Connect action alive while they grant access.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        id granted = ClaudeWaitFor(35, 0.5, ^id { return AXIsProcessTrusted() ? @YES : nil; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (granted) { OpenClaudeForRecall(url, finish); return; }
+            NSString *path = [NSBundle.mainBundle.bundlePath stringByAbbreviatingWithTildeInPath];
+            finish([NSString stringWithFormat:@"In System Settings → Privacy & Security → Accessibility, allow the copy at %@. If an older Airlock entry is already on, remove that entry and add this copy, then retry.", path]);
+        });
+    });
 }

@@ -29,6 +29,9 @@ class QuickConnections:
             return {'agents': launch_options() if personal else []}
         explicit = action == 'workspace-open-client'
         fields = {'agent', 'approved', 'id'} if explicit else {'agent', 'approved'}
+        new_chat = explicit and body.get('agent') == 'claude-desktop' and body.get('new_chat') is True
+        if new_chat:
+            fields.add('new_chat')
         if (not personal or action not in ('workspace-open-client', 'workspace-quick-connect', 'workspace-agent-help')
                 or set(body) != fields or body['approved'] is not True
                 or not isinstance(body['agent'], str) or body['agent'] not in launch_options()
@@ -43,7 +46,7 @@ class QuickConnections:
             return {k:result[k] for k in ('opened','message')}
 
         # Two tabs clicking the same button while the app is starting share the outcome.
-        key = (body['agent'], body.get('id'))
+        key = (body['agent'], body.get('id'), new_chat)
         with self.lock:
             if key in self.pending:
                 started = False
@@ -64,7 +67,7 @@ class QuickConnections:
             with self.lock:
                 self.pending.pop(key, None)
 
-    def _connect(self, agent, identifier):
+    def _connect(self, agent, identifier, new_chat):
         # Serialize grant selection and installation across owner processes sharing this
         # vault. Use a separate lock so clients can authenticate while opening.
         store = self.gateway.store.path
@@ -72,11 +75,11 @@ class QuickConnections:
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            return self._handoff(agent, identifier)
+            return self._handoff(agent, identifier, new_chat)
         finally:
             os.close(fd)
 
-    def _handoff(self, agent, identifier):
+    def _handoff(self, agent, identifier, new_chat):
         grants = self.gateway.list_grants()
         current = [g for g in grants if g['agent'] == agent and not g.get('cloud_client') and not g['revoked']
                    and g['remaining'] > 0 and g['expires'] > self.gateway.clock()]
@@ -131,7 +134,7 @@ class QuickConnections:
             else:
                 from .agent_launch import open_agent
                 if grant and grant['scope'].get('memory_library'):
-                    launch = open_agent(agent, memory_library=True)
+                    launch = open_agent(agent, memory_library=True, new_chat=new_chat)
                 else:
                     launch = open_agent(agent)
         except (OSError, RuntimeError, ValueError, Denied):

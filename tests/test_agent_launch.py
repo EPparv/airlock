@@ -60,6 +60,12 @@ def test_claude_shareable_memory_drafts_setup_on_connect_and_reconnect(mac):
     assert parse_qs(urlparse(mac[-1][1]).query) == {'q': [launcher.STATUS_PROMPT]}
 
 
+def test_claude_opens_an_empty_chat_after_native_setup(mac):
+    result = launcher.open_agent('claude-desktop', memory_library=True, new_chat=True)
+    assert result['opened'] and not result['drafted'] and result['method'] == 'chat'
+    assert mac == [('com.anthropic.claudefordesktop', 'claude://claude.ai/new')]
+
+
 @pytest.mark.parametrize(('agent','expected','mcp_args'), [
     ('gemini-cli','gemini',['mcp', 'list']),
     ('openclaw','openclaw',['mcp', 'doctor','airlock','--probe']),

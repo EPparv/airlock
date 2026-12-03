@@ -166,6 +166,10 @@ int main(int argc,const char *argv[]) {
         require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");
         require([ClaudeInstructionsWithRecall(appended) isEqual:appended],@"recall setup is idempotent");
         require([ClaudeInstructionsWithRecall(@"") isEqual:ClaudeRecallRule],@"recall setup handles empty preferences");
+        __block NSUInteger trustChecks = 0;
+        require(ClaudeWaitFor(1, 0.001, ^id { return ++trustChecks == 2 ? @YES : nil; }) != nil && trustChecks == 2,
+                @"an asynchronous Accessibility grant resumes the original setup");
+        require(ClaudeWaitFor(0, 0, ^id { return nil; }) == nil,@"an ungranted permission expires without starting setup");
         RecallFixturePasteboard *isolatedClipboard=[RecallFixturePasteboard new];
         NSPasteboardItem *rich=[NSPasteboardItem new], *second=[NSPasteboardItem new];
         [rich setString:@"Owner text" forType:NSPasteboardTypeString];

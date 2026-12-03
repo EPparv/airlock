@@ -196,7 +196,7 @@ def _vscode():
     return _result('unavailable', 'Install Visual Studio Code on this Mac, then choose Connect again.')
 
 
-def open_agent(agent, *, memory_library=False):
+def open_agent(agent, *, memory_library=False, new_chat=False):
     """Open the fixed route for a personal, configured connection; verify use via gateway receipts."""
     if not isinstance(agent, str) or agent not in LOCAL_AGENTS:
         raise Denied('Choose a supported Mac agent.')
@@ -205,6 +205,10 @@ def open_agent(agent, *, memory_library=False):
     try:
         if agent in DESKTOP:
             name, bundle_id, base = DESKTOP[agent]
+            if agent == 'claude-desktop' and memory_library and new_chat:
+                if _open(bundle_id, base.split('?', 1)[0]):
+                    return _result('chat', 'Opened a new Claude chat. Ask a question about a saved memory.')
+                return _result('unavailable', 'Claude Desktop could not open a new chat.')
             prompt, request = STATUS_PROMPT, 'the Airlock status request'
             if memory_library:
                 if agent == 'claude-desktop':

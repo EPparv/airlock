@@ -107,7 +107,7 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
       async postMessage({action}) {
         if (action !== 'configure-claude-recall') throw Error('Unexpected recall action: '+action);
         recallFixture.checked.push(recallFixture.account);
-        return {saved:true};
+        return recallFixture.failed ? {saved:false,message:'Could not save the instruction.',rule:'fixture rule'} : {saved:true};
       }
     }}}})`);
   for (const [name,key] of local) {
@@ -134,13 +134,22 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
   await btn('Open Claude Desktop');
   await contains('Manage access');
   assert.deepEqual(launched().slice(beforeClaudeReconnects), Array(3).fill('claude-desktop'));
-  assert.deepEqual(await evaluate('recallFixture.checked'), []);
-  await btn('Manage access');
-  await byText('#app summary', 'Connection help');
-  await btn('Add to Claude account instructions');
-  await until("document.getElementById('notice').textContent === 'Claude account instructions saved.'");
-  assert.deepEqual(await evaluate('recallFixture.checked'), ['B']);
-  await contains('Save access');
+  assert.deepEqual(await evaluate('recallFixture.checked'), ['A','A','B','B']);
+  await contains('Opened a new Claude chat.');
+  await evaluate('recallFixture.failed=true');
+  const beforeFailedSetup = launched().length;
+  await home(); await btn('Connect agent'); await btn('Claude Desktop');
+  await until("document.querySelector('dialog[open]')?.innerText.includes('Could not save the instruction.')");
+  assert.equal(launched().length, beforeFailedSetup);
+  await byText('dialog[open] button', 'Try a setup message instead');
+  await contains('Status request prepared in the agent.');
+  assert.deepEqual(launched().slice(beforeFailedSetup), ['claude-desktop']);
+  await home(); await btn('Connect agent'); await btn('Claude Desktop');
+  await until("document.querySelector('dialog[open]')?.innerText.includes('Could not save the instruction.')");
+  await evaluate('recallFixture.failed=false');
+  await byText('dialog[open] button', 'Retry automatic setup');
+  await contains('Opened a new Claude chat.');
+  assert.equal((await evaluate('recallFixture.checked')).length, 7);
   await evaluate('delete window.webkit; delete window.recallFixture');
   await choose(generic);
   await contains('Manual configuration');
