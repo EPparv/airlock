@@ -8,7 +8,7 @@ Version **0.11.10** opens in its own Mac window. The home screen has three contr
 
 ## The workspace
 
-- **Connect agent** lets you choose an installed app or an online agent. Supported clients open with the Airlock privacy check ready. New connections share zero records.
+- **Connect agent** lets you choose an installed app or an online agent. Supported clients open with the Airlock privacy check ready. On Mac, opt in once per agent to let it search current and future shareable memories for relevant excerpts. Leave this off for individual record selection or an empty connection.
 - **Context & memory** holds memories, reusable skills, imports, linked sources and agent proposals. Search, edit, pin, retire or restrict a record. Review imported records before saving. Skill packages and their generated files are under Skills.
 - **Privacy & connections** contains connected agents, the local redaction tester, app and data permissions, write approvals, disclosure receipts, private inference, diagnostics and app settings. Mail recipients, calendar details and attachments resolve locally. You can give each agent selected fields from a live on-device SQLite database, CSV or JSON file, or a snapshot. Agents can request a write to one configured API endpoint or an append to a specific file. You approve the exact payload. The endpoint receives approved values and the agent receives a receipt.
 

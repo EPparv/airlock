@@ -525,3 +525,19 @@ def test_muse_profile_respects_both_documented_config_spellings(bundle,tmp_path,
     path.unlink()
     clients.connect(bundle[0],agent='muse-code',approved=True,home=home)
     assert json.loads(path.read_text())['schema_version']==1
+
+
+@pytest.mark.parametrize('agent,library,install,expected', [
+    ('claude-desktop', True, True, True),
+    ('claude-desktop', False, True, False),
+    ('claude-desktop', True, False, False),
+    ('claude-code', True, True, False),
+])
+def test_recall_setup_uses_current_installed_active_grant(bundle, tmp_path, monkeypatch, agent, library, install, expected):
+    gateway = bundle[0]
+    monkeypatch.setattr(clients, 'ROOT', tmp_path/'app')
+    scope = {'records':[], 'disclose':library, 'memory_library':library}
+    result = clients.connect(gateway, agent=agent, approved=True, install=install, home=tmp_path/'home', scope=scope)
+    assert clients.connection_status(gateway, result['id'])['can_configure_claude_recall'] is expected
+    gateway.revoke(result['id'])
+    assert clients.connection_status(gateway, result['id'])['can_configure_claude_recall'] is False

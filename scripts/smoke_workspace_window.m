@@ -20,6 +20,24 @@ static id javascript(WKWebView *view, NSString *source) {
 static void require(BOOL value, NSString *label) {
     if (!value) { fprintf(stderr,"Window check failed: %s\n",label.UTF8String); exit(1); }
 }
+
+// A headless test host can build and run this check without a WindowServer
+// or a pasteboard service. The clipboard items themselves are AppKit objects.
+@interface RecallFixturePasteboard : NSObject
+@property (copy) NSArray<NSPasteboardItem *> *pasteboardItems;
+@property NSInteger changeCount;
+@end
+@implementation RecallFixturePasteboard
+- (NSInteger)clearContents {
+    self.pasteboardItems = @[];
+    return ++_changeCount;
+}
+- (BOOL)writeObjects:(NSArray<NSPasteboardItem *> *)items {
+    self.pasteboardItems = items;
+    ++_changeCount;
+    return YES;
+}
+@end
 static void pageHas(WKWebView *view,NSString *expression) {
     require(waitFor(^BOOL{return [javascript(view,expression) isEqual:@YES];},12), expression);
 }
@@ -89,7 +107,12 @@ static void checkClientLaunch(PrivacyLauncher *launcher, NSBundle *fixture, NSSt
     click(view,@"Connect agent");
     require(instances().count==0,@"opening the picker does not open an app");
     click(view,name);
-    require(waitFor(^BOOL{return instances().count==1;},25),@"one approval launched the desktop fixture");
+    pageHas(view,@"Array.from(document.querySelectorAll('#app label')).some(l=>l.textContent.includes('use my shareable memories'))");
+    require(instances().count==0,@"agent waits for the memory access choice");
+    NSString *submit=javascript(view,@"Array.from(document.querySelectorAll('#app button')).find(b=>/^(Connect|Save) & open /.test(b.textContent))?.textContent");
+    require([submit hasSuffix:name],@"save access for the intended agent");
+    click(view,submit);
+    require(waitFor(^BOOL{return instances().count==1;},25),@"saving access launched the desktop fixture");
     NSRunningApplication *first=instances().firstObject;
     require([first.bundleURL.URLByResolvingSymlinksInPath.path isEqual:fixture.bundleURL.URLByResolvingSymlinksInPath.path],@"launched the intended fixture bundle");
     NSString *expected=[client isEqual:@"codex"]?@"codex://threads/new":@"cursor://anysphere.cursor-deeplink/prompt";
@@ -133,6 +156,41 @@ static void checkClientLaunch(PrivacyLauncher *launcher, NSBundle *fixture, NSSt
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
         umask(0077);
+        require(ClaudeSettingsURL([NSURL URLWithString:@"https://claude.ai/new#settings/personalization"]),@"new Claude settings recognized");
+        require(ClaudeSettingsURL(@"https://claude.ai/settings/account"),@"account settings recognized");
+        require(!ClaudeSettingsURL(@"https://claude.ai/chat/abc") && !ClaudeSettingsURL(@"https://claude.ai.example/settings") &&
+                !ClaudeSettingsURL(@"https://example.org/#settings/personalization") && !ClaudeSettingsURL(@"https://claude.ai:8443/settings") &&
+                !ClaudeSettingsURL(nil),@"only Claude settings may be edited");
+        NSString *existingPreferences=@"Use short paragraphs.\nKeep my formatting.";
+        NSString *appended=ClaudeInstructionsWithRecall(existingPreferences);
+        require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");
+        require([ClaudeInstructionsWithRecall(appended) isEqual:appended],@"recall setup is idempotent");
+        require([ClaudeInstructionsWithRecall(@"") isEqual:ClaudeRecallRule],@"recall setup handles empty preferences");
+        __block NSUInteger trustChecks = 0;
+        require(ClaudeWaitFor(1, 0.001, ^id { return ++trustChecks == 2 ? @YES : nil; }) != nil && trustChecks == 2,
+                @"an asynchronous Accessibility grant resumes the original setup");
+        require(ClaudeWaitFor(0, 0, ^id { return nil; }) == nil,@"an ungranted permission expires without starting setup");
+        RecallFixturePasteboard *isolatedClipboard=[RecallFixturePasteboard new];
+        NSPasteboardItem *rich=[NSPasteboardItem new], *second=[NSPasteboardItem new];
+        [rich setString:@"Owner text" forType:NSPasteboardTypeString];
+        NSData *custom=[@"owner metadata" dataUsingEncoding:NSUTF8StringEncoding];
+        [rich setData:custom forType:@"dev.airlock.fixture"];
+        [second setString:@"Second item" forType:NSPasteboardTypeString];
+        [isolatedClipboard writeObjects:@[rich,second]];
+        require(ClaudeWithPasteboard((id)isolatedClipboard,ClaudeRecallRule,^BOOL {
+            return [ClaudeRecallRule isEqual:[isolatedClipboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeString]];
+        }),@"only the recall instruction is provided for Paste");
+        NSArray<NSPasteboardItem *> *restored=isolatedClipboard.pasteboardItems;
+        require(restored.count==2 && [[restored[0] stringForType:NSPasteboardTypeString] isEqual:@"Owner text"] &&
+                [[restored[0] dataForType:@"dev.airlock.fixture"] isEqual:custom] &&
+                [[restored[1] stringForType:NSPasteboardTypeString] isEqual:@"Second item"],@"restore all owner clipboard representations");
+        require(!ClaudeWithPasteboard((id)isolatedClipboard,ClaudeRecallRule,^BOOL {
+            NSPasteboardItem *fresh=[NSPasteboardItem new];
+            [fresh setString:@"New user copy" forType:NSPasteboardTypeString];
+            [isolatedClipboard clearContents];
+            [isolatedClipboard writeObjects:@[fresh]]; return NO;
+        }) && [[isolatedClipboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeString] isEqual:@"New user copy"],@"a concurrent copy survives failed insertion");
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--test-recall-instruction"]) return 0;
         NSApplication *app=NSApplication.sharedApplication;
         if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"AirlockDisposableLaunchFixture"] boolValue]) {
             if ([NSProcessInfo.processInfo.arguments containsObject:@"--register-disposable-fixture"]) {

@@ -18,7 +18,8 @@ async function launchOptions() {
 async function drawAgentPicker(host) {
   const available = await launchOptions();
   note(host, preview ? 'Try a sample connection with fictional data.' :
-    'Choose an agent to open it. New connections share no memories. Existing permissions carry over.');
+    'Choose an agent to connect or manage its memory access.');
+  if (claudeSettingsBridge('claude-desktop')) note(host, 'When shareable memories are enabled, connecting Claude Desktop adds a lookup instruction to the signed-in Claude account.');
   const search = input('search');
   search.className = 'search agent-search';
   search.placeholder = 'Find an agent';
@@ -154,8 +155,45 @@ async function showHandoff(agent, result) {
 }
 
 async function openSavedAgent(agent, id) {
-  const result = await api('workspace-open-client', {agent, id, approved:true});
-  return showHandoff(agent, result);
+  const open = async (newChat = false) => showHandoff(agent, await api('workspace-open-client',
+    {agent, id, approved:true, ...(newChat ? {new_chat:true} : {})}));
+  const bridge = claudeSettingsBridge(agent);
+  if (bridge && (await api('client-status', {id})).can_configure_claude_recall) {
+    return finishClaudeRecall(bridge, id, open);
+  }
+  return open();
+}
+
+function claudeSettingsBridge(agent) {
+  return agent === 'claude-desktop' && personal && !preview && localWorkspaceOrigin()
+    ? window.webkit?.messageHandlers?.airlockSettings : null;
+}
+
+async function finishClaudeRecall(bridge, id, open) {
+  const progress = el('p', 'Setting up Claude account instructions…', 'hint');
+  progress.setAttribute('role', 'status');
+  document.getElementById('app').append(progress);
+  let result;
+  try {
+    result = await bridge.postMessage({action:'configure-claude-recall'});
+  } catch (error) {
+    result = {saved:false, message:error.message || 'Airlock could not open Claude account settings.'};
+  } finally {
+    progress.remove();
+  }
+  if (result.saved) {
+    await open(true);
+    return flash('Claude account instructions are ready.');
+  }
+  const form = modal('Finish automatic recall in Claude');
+  note(form, result.message);
+  form.append(button('Retry automatic setup', async () => { close(); await openSavedAgent('claude-desktop', id); }, 'primary'),
+    button('Try a setup message instead', async () => { close(); await open(); }));
+  if (result.rule) {
+    const manual = details(form, 'Set the instruction yourself');
+    note(manual, 'In Claude, open Settings → Your Claude → Instructions, append this rule, and save.');
+    manual.append(el('p', result.rule), button('Copy instruction', () => copyText(result.rule)));
+  }
 }
 
 async function startAgentConnection(agent) {
@@ -170,6 +208,16 @@ async function startAgentConnection(agent) {
     if (cloudAgents.includes(agent)) return await connectRemoteNow(agent);
     if (!(await launchOptions()).includes(agent)) {
       return await showHandoff(agent, {method:'mac', message:'Open Airlock on your Mac to connect ' + names[agent] + '.'});
+    }
+    if (localAgents.includes(agent)) {
+      const ws = await api('workspace-state');
+      const matches = ws.agents.filter(a => a.name === agent && active(a) && !a.cloud_client);
+      if (claudeSettingsBridge(agent) && matches.length === 1 && matches[0].scope?.memory_library) {
+        return await openSavedAgent(agent, matches[0].id);
+      }
+      if (!matches.length || matches.some(a => a.scope && typeof a.scope.memory_library !== 'boolean')) {
+        return await go('agent', {agent, from:'connect', onboarding:true});
+      }
     }
     const result = await api('workspace-quick-connect', {agent, approved:true});
     return await showHandoff(agent, result);
@@ -231,10 +279,17 @@ function watchHandoff(host, opt, headline, detail) {
         return;
       }
       const fresh = field => before[field] !== undefined && status[field] != null && status[field] !== before[field];
+      if (fresh('last_context_read')) {
+        clearRecovery();
+        headline.textContent = 'Memory searched';
+        detail.textContent = name + ' requested context for this conversation.';
+        return;
+      }
       if (fresh('last_call')) {
         clearRecovery();
         headline.textContent = 'Connected';
-        detail.textContent = name + ' called an Airlock tool.';
+        detail.textContent = name + ' called a tool. Waiting for a memory search.';
+        if (calls < 40) setTimeout(poll, ++calls < 8 ? 1000 : 5000);
         return;
       }
       const discovered = fresh('last_discovery');
@@ -309,8 +364,8 @@ addPage('connections', 'Connected agents', 'privacy', async (host, options, bar)
   const list = el('div', null, 'menu');
   host.append(list);
   if (!current.length) empty(list, 'No agents connected.');
-  for (const a of current) item(list, connectionName(a), a.scope ? (a.scope.records.length +
-      ' selected · ' + (a.last_read ? 'Last read ' + when(a.last_read) : a.last_call != null ? 'Tool call received' : a.last_discovery != null ? 'Tools discovered' : a.last_initialized != null ? 'Agent connected' : 'Awaiting first call')) :
+  for (const a of current) item(list, connectionName(a), a.scope ? ((a.scope.memory_library ? 'Shareable memories' : a.scope.records.length + ' selected') +
+      ' · ' + (a.last_read ? 'Last read ' + when(a.last_read) : a.last_call != null ? 'Tool call received' : a.last_discovery != null ? 'Tools discovered' : a.last_initialized != null ? 'Agent connected' : 'Awaiting first call')) :
     'Existing ' + a.mode + ' connection', () => go('agent', {
       id: a.id,
       agent: a.name
@@ -367,7 +422,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     else {
       const list = section(host, 'Existing connections');
       for (const a of previous) item(list, names[agent] + ' · ' + a.id.slice(-6),
-        'Expires ' + when(a.expires), () => go('agent', {agent, id:a.id}));
+        'Expires ' + when(a.expires), () => go('agent', {...opt, agent, id:a.id}));
       host.append(button('Create another connection', () => go('agent', {agent, from:opt.from, createNew:true})));
       return;
     }
@@ -378,7 +433,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     host.closest('.page').querySelector('.back').replaceWith(button('Connected agents', () => go(
       'connections'), 'back'));
     if (!preview && active(existing) && (localAgents.includes(agent) || agent === 'mcp' || agent === 'dot')) {
-      if (available.includes(agent) && existing.installed === true) {
+      if (!opt.onboarding && available.includes(agent) && existing.installed === true) {
         host.append(button('Open ' + names[agent], () => openSavedAgent(agent, existing.id), 'primary'));
       }
       watchConnection(host, existing.id, {...existing, last_context_read:existing.last_read});
@@ -420,7 +475,16 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   const context = await api('client-context');
   const records = context.records || [],
     scope = existing?.scope;
-  if (!existing) note(form, 'You can connect now and choose what to share later.');
+  const library = localAgents.includes(agent) && check(form, 'Let ' + names[agent] +
+    ' use my shareable memories', !!scope?.memory_library);
+  if (library && opt.onboarding && existing?.scope && !scope.memory_library) {
+    note(form, 'Current access: ' + scope.records.length + ' selected. To search across your memories, turn on the option above and save.');
+  }
+  if (library) note(form, 'For personal questions, the agent can search current and future memories and receive relevant filtered excerpts. Device-only and sensitive memories stay private.');
+
+  if (agent === 'claude-desktop' && !preview) note(form, claudeSettingsBridge(agent)
+    ? 'With shareable memories on, Airlock appends and saves a lookup instruction in your signed-in Claude account, then opens a new chat. macOS may ask for Accessibility permission.'
+    : 'With shareable memories on, send the prepared message to ask Claude to remember when to search Airlock.');
   const choices = details(form, 'Shared records'),
     summary = choices.parentElement.querySelector('summary'),
     checks = [];
@@ -450,6 +514,11 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   };
   for (const [, c] of checks) c.onchange = count;
   count();
+  if (library) {
+    const updateMode = () => { choices.parentElement.hidden = library.checked; };
+    library.onchange = updateMode;
+    updateMode();
+  }
   const advanced = details(form, 'More settings');
   const devices = advanced;
   const mail = check(devices, 'Request a follow-up to the selected email', existing?.device?.mail);
@@ -457,6 +526,11 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     ?.calendar);
   const proposals = check(devices, 'Propose memory updates', existing?.proposals);
   const compute = check(devices, 'Allow private tasks on selected records', scope?.compute);
+  if (library) {
+    const toggle = library.onchange;
+    library.onchange = () => { toggle(); compute.disabled = library.checked; };
+    library.onchange();
+  }
   note(devices, 'Sending mail and releasing a private task result each require your approval.');
   const readLimits = existing ? null : limits(details(advanced, 'Connection limits',
     el('p', 'Access ends when either limit is reached.', 'hint')));
@@ -497,26 +571,26 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     }
   }
   const connectLabel = () => (available.includes(agent) && install?.checked ? 'Connect & open ' : 'Connect ') + names[agent];
-  const submit = formAction(form, existing ? 'Save access' : connectLabel(), async () => {
-    const selected = checks.filter(([, c]) => c.value !== 'off');
+  const submit = formAction(form, existing ? (opt.onboarding ? 'Save & open ' + names[agent] : 'Save access') : connectLabel(), async () => {
+    const selected = library.checked ? [] : checks.filter(([, c]) => c.value !== 'off');
     const response = await api('workspace-connect', {
       agent,
       identifier: existing?.id || '',
       selection: Object.fromEntries(selected.map(([r]) => [r.ref, r.text_hash])),
       excerpt_selection: selected.filter(([, c]) => c.value === 'excerpt').map(([r]) => r.ref),
-      compute: compute.checked || selected.some(([, c]) => c.value === 'private'),
+      memory_library: !!library.checked,
+      compute: !library.checked && compute.checked || selected.some(([, c]) => c.value === 'private'),
       proposals: proposals.checked,
       mail: mail.checked,
       calendar: calendar.checked,
       ...(install ? {install: install.checked} : {}),
       ...(readLimits ? readLimits() : {})
     });
-    if (existing) {
-      await go('connections');
-      flash('Access saved.');
-      return;
-    }
-    await finishLocalConnection(agent, response);
+    if (!existing) return finishLocalConnection(agent, response);
+    const enabledClaudeMemories = agent === 'claude-desktop' && library.checked && !scope?.memory_library;
+    if (existing.installed && (opt.onboarding || enabledClaudeMemories)) return openSavedAgent(agent, existing.id);
+    await go('connections');
+    flash('Access saved.');
   });
   if (install) install.onchange = () => { submit.textContent = connectLabel(); };
   if (existing) form.append(button('Revoke connection', () => revokeAgent(existing), 'danger'));

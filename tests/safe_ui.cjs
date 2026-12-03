@@ -71,7 +71,17 @@ async function click(id){await evaluate(`document.getElementById(${JSON.stringif
    assert.equal(labels.includes('Other agents'),false);
    for(const name of pickerChoices) assert.ok(labels.includes(name),'Missing agent: '+name);
  }
+ async function acceptMemoryChoice(enable = false) {
+   const submit = "[...document.querySelectorAll('#app button')].find(b => /^(Connect & open |Save & open )/.test(b.textContent))";
+   await until("document.querySelector('.handoff-status') || " + submit);
+   if (await evaluate('Boolean(' + submit + ')')) {
+     if (enable) await evaluate("[...document.querySelectorAll('#app label')].find(l => l.textContent.includes('use my shareable memories')).querySelector('input').click()");
+     await evaluate('(' + submit + ').click()');
+     await until("document.querySelector('.handoff-status')");
+   }
+ }
  async function noManualHandoff() {
+   await acceptMemoryChoice();
    await until("!document.querySelector('#app [aria-busy]') && [...document.querySelectorAll('#app button')].some(b=>b.textContent==='Manage access' && b.getClientRects().length)");
    assert.equal(await evaluate("!!document.querySelector('dialog[open]') || /Copy test request|Settings saved\.|Check connection/.test(document.querySelector('#app').innerText)"),false);
  }
@@ -279,7 +289,7 @@ async function click(id){await evaluate(`document.getElementById(${JSON.stringif
  await visit(['Privacy & connections','Privacy checks','Test agent connection'],'Connect fictional workspace');
  await visit(['Privacy & connections','Privacy checks','Private inference walkthrough'],'Run a private task');
  await visit(['Privacy & connections','Connected agents'],'Cursor');
- await pickerTests.ownerChoices({home,btn,titled,contains,evaluate,until,launched,type,byText,freePort});
+ await pickerTests.ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluate,until,launched,type,byText,freePort});
  const setViewport = (width,height) => send('Emulation.setDeviceMetricsOverride',
    {width,height,deviceScaleFactor:1,mobile:false},session);
  await phonePairingBrowser({home,btn,sheet,type,evaluate,until,byText,setViewport});
