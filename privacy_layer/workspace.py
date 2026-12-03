@@ -197,7 +197,7 @@ class Workspace:
         with self.g.store.transaction() as d:
             return self.visible(d['device_actions'][key],grant)
 
-    def configure(self, agent, identifier, selection, proposals, mail, calendar, lifetime=86400, max_calls=100, excerpts=True, compute=None, excerpt_selection=None, install=True, memory_library=False):
+    def configure(self, agent, identifier, selection, proposals, mail, calendar, lifetime=86400, max_calls=100, excerpts=True, compute=None, excerpt_selection=None, install=True, memory_library=None):
         if self.example or agent not in CLIENTS or type(install) is not bool or type(excerpts) is not bool or (compute is not None and type(compute) is not bool) or type(mail) is not bool or type(calendar) is not bool or not isinstance(identifier,str):
             raise Denied('Choose a supported agent and its permissions.')
         scope = selected_scope(self.g, selection, proposals)
@@ -210,10 +210,12 @@ class Workspace:
             scope.update(disclose=False, disclose_records=[])
         if compute is not None:
             scope['compute'] = bool(selection) and compute
-        if type(memory_library) is not bool:
+        if memory_library is not None and type(memory_library) is not bool:
             raise Denied('Choose a memory sharing mode.')
-        if memory_library:
-            scope.update(memory_library=True, disclose=True)
+        if memory_library is not None:
+            scope['memory_library'] = memory_library
+            if memory_library:
+                scope['disclose'] = True
         scope['device_permissions'] = {'mail':mail, 'calendar':calendar}
         result = {'message':'Access saved.'}
         if identifier:

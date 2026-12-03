@@ -89,7 +89,12 @@ static void checkClientLaunch(PrivacyLauncher *launcher, NSBundle *fixture, NSSt
     click(view,@"Connect agent");
     require(instances().count==0,@"opening the picker does not open an app");
     click(view,name);
-    require(waitFor(^BOOL{return instances().count==1;},25),@"one approval launched the desktop fixture");
+    pageHas(view,@"Array.from(document.querySelectorAll('#app label')).some(l=>l.textContent.includes('use my shareable memories'))");
+    require(instances().count==0,@"agent waits for the memory access choice");
+    NSString *submit=javascript(view,@"Array.from(document.querySelectorAll('#app button')).find(b=>/^(Connect|Save) & open /.test(b.textContent))?.textContent");
+    require([submit hasSuffix:name],@"save access for the intended agent");
+    click(view,submit);
+    require(waitFor(^BOOL{return instances().count==1;},25),@"saving access launched the desktop fixture");
     NSRunningApplication *first=instances().firstObject;
     require([first.bundleURL.URLByResolvingSymlinksInPath.path isEqual:fixture.bundleURL.URLByResolvingSymlinksInPath.path],@"launched the intended fixture bundle");
     NSString *expected=[client isEqual:@"codex"]?@"codex://threads/new":@"cursor://anysphere.cursor-deeplink/prompt";

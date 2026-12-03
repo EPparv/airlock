@@ -1,3 +1,7 @@
+# Airlock 0.11.12
+
+Reconnecting a Mac agent with older record permissions now offers the memory-sharing choice even if the connection already has selected notes. Save either choice once.
+
 # Airlock 0.11.11
 
 On Mac, select an agent and enable **Let this agent use my shareable memories** to allow relevant excerpts from current and future memories. In a new chat, ask an ordinary question about a saved preference or project. Check **Last context request** to see whether the agent looked it up. Existing connections require opt-in.

@@ -115,10 +115,10 @@ class AgentMemory:
             for g in d['grants'].values():g['policy_revision']=g.get('policy_revision',0)+1
         return {'saved':True,'message':'Correction saved. Agents must refresh context; already shared copies cannot be recalled.'}
 
-    def configure(self, identifier, records, disclose=False, compute=False, proposals=False, disclose_records=None, device_permissions=None, memory_library=False):
+    def configure(self, identifier, records, disclose=False, compute=False, proposals=False, disclose_records=None, device_permissions=None, memory_library=None):
         if not isinstance(records, list) or len(records) > 100 or any(not isinstance(r, str) for r in records):
             raise Denied('Select up to 100 memory or skill records.')
-        if any(type(v) is not bool for v in (disclose, compute, proposals, memory_library)):
+        if any(type(v) is not bool for v in (disclose, compute, proposals)) or (memory_library is not None and type(memory_library) is not bool):
             raise Denied('Choose the agent permissions.')
         rows = self.snapshot() if records else {}
         if any(not self.allowed(r, rows) for r in records):
@@ -132,7 +132,8 @@ class AgentMemory:
         if memory_library:
             if records or compute or not disclose:
                 raise Denied('Automatic memory access requires a separate read-only memory scope.')
-            scope['memory_library'] = True
+        if memory_library is not None:
+            scope['memory_library'] = memory_library
         if disclose_records is not None: scope['disclose_records'] = sorted(set(disclose_records))
         with self.g.store.transaction() as d:
             g = d['grants'].get(identifier)

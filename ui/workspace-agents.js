@@ -174,7 +174,7 @@ async function startAgentConnection(agent) {
     if (localAgents.includes(agent)) {
       const ws = await api('workspace-state');
       const matches = ws.agents.filter(a => a.name === agent && active(a) && !a.cloud_client);
-      if (!matches.length || matches.some(a => a.scope && !a.scope.memory_library && !a.scope.records.length)) {
+      if (!matches.length || matches.some(a => a.scope && typeof a.scope.memory_library !== 'boolean')) {
         return await go('agent', {agent, from:'connect', onboarding:true});
       }
     }
@@ -381,7 +381,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     else {
       const list = section(host, 'Existing connections');
       for (const a of previous) item(list, names[agent] + ' · ' + a.id.slice(-6),
-        'Expires ' + when(a.expires), () => go('agent', {agent, id:a.id}));
+        'Expires ' + when(a.expires), () => go('agent', {...opt, agent, id:a.id}));
       host.append(button('Create another connection', () => go('agent', {agent, from:opt.from, createNew:true})));
       return;
     }
@@ -392,7 +392,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     host.closest('.page').querySelector('.back').replaceWith(button('Connected agents', () => go(
       'connections'), 'back'));
     if (!preview && active(existing) && (localAgents.includes(agent) || agent === 'mcp' || agent === 'dot')) {
-      if (available.includes(agent) && existing.installed === true) {
+      if (!opt.onboarding && available.includes(agent) && existing.installed === true) {
         host.append(button('Open ' + names[agent], () => openSavedAgent(agent, existing.id), 'primary'));
       }
       watchConnection(host, existing.id, {...existing, last_context_read:existing.last_read});
@@ -436,6 +436,9 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     scope = existing?.scope;
   const library = localAgents.includes(agent) && check(form, 'Let ' + names[agent] +
     ' use my shareable memories', !!scope?.memory_library);
+  if (library && opt.onboarding && existing?.scope && !scope.memory_library) {
+    note(form, 'Current access: ' + scope.records.length + ' selected. To search across your memories, turn on the option above and save.');
+  }
   if (library) note(form, 'For personal questions, the agent can search current and future memories and receive relevant filtered excerpts. Device-only and sensitive memories stay private.');
 
   const choices = details(form, 'Shared records'),

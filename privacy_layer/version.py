@@ -1,3 +1,3 @@
 """Release identity. Increase BUILD for every published Mac release."""
-VERSION = "0.11.11"
-BUILD = 84
+VERSION = "0.11.12"
+BUILD = 85

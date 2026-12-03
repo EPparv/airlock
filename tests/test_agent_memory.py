@@ -306,3 +306,16 @@ def test_library_recall_follows_current_permissions_without_record_selection(env
     memory.configure(connection['id'], [])
     with pytest.raises(Denied):
         call(env, 'codex', 'get_private_context', query=query)
+
+
+def test_old_one_record_grant_and_explicit_memory_choices(env):
+    _, memory, _ = env
+    identifier = grant(env, 'codex')['id']
+    record = 'memories:demo-meeting'
+    memory.configure(identifier, [record], disclose=True)
+    assert 'memory_library' not in memory.grant(identifier)['scope']
+    memory.configure(identifier, [record], disclose=True, memory_library=False)
+    assert memory.grant(identifier)['scope']['memory_library'] is False
+    assert memory.grant(identifier)['scope']['records'] == [record]
+    memory.configure(identifier, [], disclose=True, memory_library=True)
+    assert memory.grant(identifier)['scope']['memory_library'] is True
