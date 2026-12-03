@@ -138,6 +138,12 @@ static void checkClientLaunch(PrivacyLauncher *launcher, NSBundle *fixture, NSSt
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
         umask(0077);
+        NSString *existingPreferences=@"Use short paragraphs.\nKeep my formatting.";
+        NSString *appended=ClaudeInstructionsWithRecall(existingPreferences);
+        require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");
+        require([ClaudeInstructionsWithRecall(appended) isEqual:appended],@"recall setup is idempotent");
+        require([ClaudeInstructionsWithRecall(@"") isEqual:ClaudeRecallRule],@"recall setup handles empty preferences");
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--test-recall-instruction"]) return 0;
         NSApplication *app=NSApplication.sharedApplication;
         if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"AirlockDisposableLaunchFixture"] boolValue]) {
             if ([NSProcessInfo.processInfo.arguments containsObject:@"--register-disposable-fixture"]) {

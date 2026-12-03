@@ -158,6 +158,25 @@ async function openSavedAgent(agent, id) {
   return showHandoff(agent, result);
 }
 
+function claudeSettingsBridge(agent) {
+  return agent === 'claude-desktop' && personal && !preview && localWorkspaceOrigin()
+    ? window.webkit?.messageHandlers?.airlockSettings : null;
+}
+
+async function finishClaudeRecall(bridge, id, next) {
+  const result = await bridge.postMessage({action:'configure-claude-recall', id});
+  if (result.saved) return next();
+  // The grant is already saved. Retry only the account instruction.
+  await go('agent', {agent:'claude-desktop', id});
+  const form = modal('Finish automatic recall in Claude');
+  note(form, result.message);
+  note(form, 'You can also paste this in Claude → Settings → Your Claude → Instructions and save.');
+  form.append(el('p', result.rule),
+    button('Copy instruction', () => copyText(result.rule)),
+    button('Retry automatic setup', async () => { close(); await finishClaudeRecall(bridge, id, next); }),
+    button('Continue', async () => { close(); await next(); }));
+}
+
 async function startAgentConnection(agent) {
   if (connectingAgent) return;
   connectingAgent = true;
@@ -174,6 +193,11 @@ async function startAgentConnection(agent) {
     if (localAgents.includes(agent)) {
       const ws = await api('workspace-state');
       const matches = ws.agents.filter(a => a.name === agent && active(a) && !a.cloud_client);
+      const bridge = claudeSettingsBridge(agent);
+      if (bridge && matches.length === 1 && matches[0].scope?.memory_library &&
+          !await bridge.postMessage({action:'claude-recall-configured', id:matches[0].id})) {
+        return await go('agent', {agent, from:'connect', onboarding:true});
+      }
       if (!matches.length || matches.some(a => a.scope && typeof a.scope.memory_library !== 'boolean')) {
         return await go('agent', {agent, from:'connect', onboarding:true});
       }
@@ -441,6 +465,8 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   }
   if (library) note(form, 'For personal questions, the agent can search current and future memories and receive relevant filtered excerpts. Device-only and sensitive memories stay private.');
 
+  const recallBridge = claudeSettingsBridge(agent);
+  if (recallBridge) note(form, 'With shareable memories enabled, saving also adds a recall instruction to the signed-in Claude account. Airlock uses macOS Accessibility for setup. Claude controls tool approvals.');
   const choices = details(form, 'Shared records'),
     summary = choices.parentElement.querySelector('summary'),
     checks = [];
@@ -542,13 +568,16 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
       ...(install ? {install: install.checked} : {}),
       ...(readLimits ? readLimits() : {})
     });
-    if (existing) {
+    const finish = async () => {
+      if (!existing) return finishLocalConnection(agent, response);
       if (opt.onboarding && existing.installed) return openSavedAgent(agent, existing.id);
       await go('connections');
       flash('Access saved.');
-      return;
+    };
+    if (recallBridge && library.checked) {
+      return finishClaudeRecall(recallBridge, existing?.id || response.id, finish);
     }
-    await finishLocalConnection(agent, response);
+    await finish();
   });
   if (install) install.onchange = () => { submit.textContent = connectLabel(); };
   if (existing) form.append(button('Revoke connection', () => revokeAgent(existing), 'danger'));

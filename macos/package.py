@@ -47,7 +47,7 @@ def build(destination,google_client=None,app_destination=None,*,signing=None,rep
             chunks.append(kind+struct.pack('>I',len(png)+8)+png)
         data=b''.join(chunks);(resources/'Airlock.icns').write_bytes(b'icns'+struct.pack('>I',len(data)+8)+data)
         binary=contents/'MacOS/Airlock'
-        subprocess.run(['/usr/bin/xcrun','clang','-fobjc-arc','-arch','arm64','-arch','x86_64','-mmacosx-version-min=12.0','-framework','Cocoa','-framework','WebKit','-framework','CoreImage',str(ROOT/'macos/Portable.m'),'-o',str(binary)],check=True)
+        subprocess.run(['/usr/bin/xcrun','clang','-fobjc-arc','-arch','arm64','-arch','x86_64','-mmacosx-version-min=12.0','-framework','Cocoa','-framework','WebKit','-framework','CoreImage','-framework','ApplicationServices',str(ROOT/'macos/Portable.m'),'-o',str(binary)],check=True)
         info={'CFBundleIdentifier':'local.privateai.privacy-portable','CFBundleName':'Airlock','CFBundleDisplayName':'Airlock','CFBundleExecutable':'Airlock','CFBundleIconFile':'Airlock','CFBundlePackageType':'APPL','CFBundleShortVersionString':VERSION.split('-')[0],'CFBundleVersion':str(BUILD),'NSAppleEventsUsageDescription':'Airlock accesses Mail or Calendar when you select a source or approve a prepared action.','NSHighResolutionCapable':True,'LSMinimumSystemVersion':'12.0','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}}
         (contents/'Info.plist').write_bytes(plistlib.dumps(info))
         apple = None

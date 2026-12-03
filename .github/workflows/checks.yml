@@ -163,7 +163,7 @@ jobs:
         run: osacompile -l JavaScript -o "$RUNNER_TEMP/airlock-device.scpt" privacy_layer/device_apps.js
       - name: Fresh app launch, native window, isolation, scoped access and revocation
         run: |
-          xcrun clang -fobjc-arc -framework Cocoa -framework WebKit -framework CoreImage scripts/smoke_workspace_window.m -o "$RUNNER_TEMP/workspace-window-check"
+          xcrun clang -fobjc-arc -framework Cocoa -framework WebKit -framework CoreImage -framework ApplicationServices scripts/smoke_workspace_window.m -o "$RUNNER_TEMP/workspace-window-check"
           python scripts/smoke_mac.py artifacts/unpacked/Airlock/Airlock.app --window-probe "$RUNNER_TEMP/workspace-window-check"
   iphone:
     needs: scope

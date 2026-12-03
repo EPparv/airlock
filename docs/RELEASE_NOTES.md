@@ -1,3 +1,7 @@
+# Airlock 0.11.13
+
+When you enable shareable memories for Claude Desktop, Airlock can add an account instruction to search before answering personal questions. The Mac app asks for Accessibility access for this step. Existing instructions are preserved. If setup cannot finish, retry or copy the rule into Claude settings. Claude may ask you to allow tool calls.
+
 # Airlock 0.11.12
 
 Reconnecting a Mac agent with older record permissions now offers the memory-sharing choice even if the connection already has selected notes. Save either choice once.
