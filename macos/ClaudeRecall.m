@@ -67,15 +67,82 @@ static BOOL ClaudePress(id node) {
     return node && AXUIElementPerformAction((__bridge AXUIElementRef)node, kAXPressAction) == kAXErrorSuccess;
 }
 
+// Target the signed-in Claude process. Sending Paste produces a real editor
+// input event; accessibility value setters alone can leave React state empty.
+static BOOL ClaudeKey(pid_t pid, CGKeyCode key, CGEventFlags flags) {
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, key, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(NULL, key, false);
+    if (down && up) {
+        CGEventSetFlags(down, flags);
+        CGEventSetFlags(up, flags);
+        CGEventPostToPid(pid, down);
+        CGEventPostToPid(pid, up);
+    }
+    BOOL sent = down && up;
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+    return sent;
+}
+
+static BOOL ClaudeClickEditor(id app, id entry, pid_t pid) {
+    CGPoint origin;
+    CGSize size;
+    id position = ClaudeAttribute(entry, kAXPositionAttribute), dimensions = ClaudeAttribute(entry, kAXSizeAttribute);
+    if (!position || !dimensions ||
+        !AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) ||
+        !AXValueGetValue((__bridge AXValueRef)dimensions, kAXValueCGSizeType, &size)) return NO;
+    CGPoint point = CGPointMake(origin.x + size.width/2, origin.y + size.height/2);
+    AXUIElementRef hit = NULL;
+    if (AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)app, point.x, point.y, &hit) != kAXErrorSuccess) return NO;
+    id target = CFBridgingRelease(hit);
+    while (target && ![target isEqual:entry]) target = ClaudeAttribute(target, kAXParentAttribute);
+    if (!target) return NO;
+    for (NSNumber *type in @[@(kCGEventLeftMouseDown), @(kCGEventLeftMouseUp)]) {
+        CGEventRef event = CGEventCreateMouseEvent(NULL, type.unsignedIntValue, point, kCGMouseButtonLeft);
+        if (!event) return NO;
+        CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+        CGEventPostToPid(pid, event);
+        CFRelease(event);
+    }
+    return YES;
+}
+
+// Preserve every advertised representation, including multi-item and rich
+// clipboards. A simultaneous copy belongs to the user and must win.
+static BOOL ClaudeWithPasteboard(NSPasteboard *board, NSString *suffix, BOOL (^paste)(void)) {
+    NSInteger previous = board.changeCount;
+    NSMutableArray *original = [NSMutableArray array];
+    for (NSPasteboardItem *item in board.pasteboardItems) {
+        NSPasteboardItem *copy = [NSPasteboardItem new];
+        for (NSString *type in item.types) {
+            NSData *data = [item dataForType:type];
+            if (!data || ![copy setData:data forType:type]) return NO;
+        }
+        [original addObject:copy];
+    }
+    if (previous != board.changeCount) return NO;
+    NSPasteboardItem *temporary = [NSPasteboardItem new];
+    [temporary setString:suffix forType:NSPasteboardTypeString];
+    [temporary setData:NSData.data forType:@"org.nspasteboard.TransientType"];
+    [board clearContents];
+    BOOL written = [board writeObjects:@[temporary]];
+    NSInteger ours = board.changeCount;
+    @try {
+        return written && paste();
+    } @finally {
+        if (board.changeCount == ours) {
+            [board clearContents];
+            if (original.count) [board writeObjects:original];
+        }
+    }
+}
+
 static NSString *ClaudeInstallRecall(pid_t pid) {
     id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
     // Electron exposes the complete web accessibility tree on request.
     AXUIElementSetAttributeValue((__bridge AXUIElementRef)app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     id (^field)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXTextArea", @[@"Instructions for Claude"]); };
-    id (^save)(void) = ^id {
-        id button = ClaudeControl(ClaudeSettingsArea(app), @"AXButton", @[@"Save changes"]);
-        return [ClaudeAttribute(button, kAXEnabledAttribute) boolValue] ? button : nil;
-    };
+    id (^save)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXButton", @[@"Save changes"]); };
     id area = ClaudeSettingsArea(app);
     if (!area) {
         // Launch Services can report success before a freshly started Claude has a menu bar.
@@ -103,27 +170,53 @@ static NSString *ClaudeInstallRecall(pid_t pid) {
     if (![original isKindOfClass:NSString.class]) return @"Airlock could not read the existing instruction field.";
     NSString *updated = ClaudeInstructionsWithRecall(original);
     if ([updated isEqual:original]) return nil;
-    // Insert only at the end; a concurrent user edit must never be overwritten.
-    CFRange end = CFRangeMake(original.length, 0);
-    id selection = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &end));
     AXUIElementRef text = (__bridge AXUIElementRef)entry;
-    if (AXUIElementSetAttributeValue(text, kAXFocusedAttribute, kCFBooleanTrue) != kAXErrorSuccess ||
-        ![entry isEqual:field()] || ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:original])
-        return @"Review the active Claude account and retry.";
-    BOOL inserted = AXUIElementSetAttributeValue(text, kAXSelectedTextRangeAttribute, (__bridge CFTypeRef)selection) == kAXErrorSuccess &&
-        [ClaudeAttribute(entry, kAXValueAttribute) isEqual:original] &&
-        AXUIElementSetAttributeValue(text, kAXSelectedTextAttribute, (__bridge CFStringRef)[updated substringFromIndex:original.length]) == kAXErrorSuccess;
-    if (!inserted && original.length == 0 && [entry isEqual:field()] && [ClaudeAttribute(entry, kAXValueAttribute) isEqual:@""]) {
-        // Some Electron text areas implement AXValue but not insertion into an empty selection.
-        inserted = AXUIElementSetAttributeValue(text, kAXValueAttribute, (__bridge CFStringRef)updated) == kAXErrorSuccess;
+    BOOL (^editing)(void) = ^BOOL {
+        return [NSRunningApplication runningApplicationWithProcessIdentifier:pid].active &&
+            [entry isEqual:ClaudeAttribute(app, kAXFocusedUIElementAttribute)] && [entry isEqual:field()];
+    };
+    if (!editing() && !ClaudeClickEditor(app, entry, pid))
+        AXUIElementSetAttributeValue(text, kAXFocusedAttribute, kCFBooleanTrue);
+    if (!ClaudeWait(^id { return editing() ? entry : nil; })) return @"Claude’s instruction field did not receive focus.";
+    if (original.length) {
+        // Never replace an existing selection or any of the owner's instructions.
+        CFRange end = CFRangeMake(original.length, 0);
+        id selection = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &end));
+        AXUIElementSetAttributeValue(text, kAXSelectedTextRangeAttribute, (__bridge CFTypeRef)selection);
+        id actual = ClaudeAttribute(entry, kAXSelectedTextRangeAttribute);
+        CFRange range;
+        if (!actual || !AXValueGetValue((__bridge AXValueRef)actual, kAXValueCFRangeType, &range) ||
+            range.location != end.location || range.length) return @"Claude could not place the cursor after your existing instructions.";
     }
-    if (!inserted) return @"Claude could not accept the instruction automatically.";
-    id button = ClaudeWait(save);
-    if (![entry isEqual:field()] || ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:updated] || !ClaudePress(button))
+    BOOL inserted = ClaudeWithPasteboard(NSPasteboard.generalPasteboard, [updated substringFromIndex:original.length], ^BOOL {
+        if (!editing() || ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:original]) return NO;
+        if (!ClaudeKey(pid, 9, kCGEventFlagMaskCommand)) return NO; // Command-V
+        return ClaudeWait(^id {
+            id current = field();
+            return current && [ClaudeAttribute(current, kAXValueAttribute) isEqual:updated] ? current : nil;
+        }) != nil;
+    });
+    if (!inserted) return @"Claude did not confirm pasting the recall instruction. Review Your Claude settings and retry.";
+    id current = field();
+    if ([NSRunningApplication runningApplicationWithProcessIdentifier:pid].active &&
+        [current isEqual:ClaudeAttribute(app, kAXFocusedUIElementAttribute)]) ClaudeKey(pid, 48, 0); // Tab
+    id button = ClaudeWait(^id {
+        id candidate = save();
+        return [ClaudeAttribute(candidate, kAXEnabledAttribute) boolValue] ? candidate : nil;
+    });
+    if (![ClaudeAttribute(field(), kAXValueAttribute) isEqual:updated] || !ClaudePress(button))
         return @"Review the instruction field in Claude and choose Save changes.";
+    // The button can be temporarily disabled while Claude submits a save.
+    // Wait for it to disappear with the expected value still on screen.
+    __block NSDate *cleanSince = nil;
     id confirmed = ClaudeWait(^id {
-        id current = field();
-        return current && [ClaudeAttribute(current, kAXValueAttribute) isEqual:updated] && !save() ? current : nil;
+        id savedField = field();
+        if (![ClaudeAttribute(savedField, kAXValueAttribute) isEqual:updated] || save()) {
+            cleanSince = nil;
+            return nil;
+        }
+        if (!cleanSince) cleanSince = NSDate.date;
+        return -cleanSince.timeIntervalSinceNow >= 0.8 ? savedField : nil;
     });
     return confirmed ? nil : @"Check whether Claude saved the instruction, then retry.";
 }

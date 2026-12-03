@@ -1,3 +1,7 @@
+# Airlock 0.11.15
+
+Fixes a Mac setup issue that could leave Claude Desktop’s account instructions empty after Accessibility access was granted.
+
 # Airlock 0.11.14
 
 Claude Desktop setup checks account instructions for the currently signed-in account when connecting with shareable memories. After switching accounts, run Connect Claude again.

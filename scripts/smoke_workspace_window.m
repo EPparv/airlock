@@ -20,6 +20,24 @@ static id javascript(WKWebView *view, NSString *source) {
 static void require(BOOL value, NSString *label) {
     if (!value) { fprintf(stderr,"Window check failed: %s\n",label.UTF8String); exit(1); }
 }
+
+// A headless test host can build and run this check without a WindowServer
+// or a pasteboard service. The clipboard items themselves are AppKit objects.
+@interface RecallFixturePasteboard : NSObject
+@property (copy) NSArray<NSPasteboardItem *> *pasteboardItems;
+@property NSInteger changeCount;
+@end
+@implementation RecallFixturePasteboard
+- (NSInteger)clearContents {
+    self.pasteboardItems = @[];
+    return ++_changeCount;
+}
+- (BOOL)writeObjects:(NSArray<NSPasteboardItem *> *)items {
+    self.pasteboardItems = items;
+    ++_changeCount;
+    return YES;
+}
+@end
 static void pageHas(WKWebView *view,NSString *expression) {
     require(waitFor(^BOOL{return [javascript(view,expression) isEqual:@YES];},12), expression);
 }
@@ -148,6 +166,26 @@ int main(int argc,const char *argv[]) {
         require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");
         require([ClaudeInstructionsWithRecall(appended) isEqual:appended],@"recall setup is idempotent");
         require([ClaudeInstructionsWithRecall(@"") isEqual:ClaudeRecallRule],@"recall setup handles empty preferences");
+        RecallFixturePasteboard *isolatedClipboard=[RecallFixturePasteboard new];
+        NSPasteboardItem *rich=[NSPasteboardItem new], *second=[NSPasteboardItem new];
+        [rich setString:@"Owner text" forType:NSPasteboardTypeString];
+        NSData *custom=[@"owner metadata" dataUsingEncoding:NSUTF8StringEncoding];
+        [rich setData:custom forType:@"dev.airlock.fixture"];
+        [second setString:@"Second item" forType:NSPasteboardTypeString];
+        [isolatedClipboard writeObjects:@[rich,second]];
+        require(ClaudeWithPasteboard((id)isolatedClipboard,ClaudeRecallRule,^BOOL {
+            return [ClaudeRecallRule isEqual:[isolatedClipboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeString]];
+        }),@"only the recall instruction is provided for Paste");
+        NSArray<NSPasteboardItem *> *restored=isolatedClipboard.pasteboardItems;
+        require(restored.count==2 && [[restored[0] stringForType:NSPasteboardTypeString] isEqual:@"Owner text"] &&
+                [[restored[0] dataForType:@"dev.airlock.fixture"] isEqual:custom] &&
+                [[restored[1] stringForType:NSPasteboardTypeString] isEqual:@"Second item"],@"restore all owner clipboard representations");
+        require(!ClaudeWithPasteboard((id)isolatedClipboard,ClaudeRecallRule,^BOOL {
+            NSPasteboardItem *fresh=[NSPasteboardItem new];
+            [fresh setString:@"New user copy" forType:NSPasteboardTypeString];
+            [isolatedClipboard clearContents];
+            [isolatedClipboard writeObjects:@[fresh]]; return NO;
+        }) && [[isolatedClipboard.pasteboardItems.firstObject stringForType:NSPasteboardTypeString] isEqual:@"New user copy"],@"a concurrent copy survives failed insertion");
         if ([NSProcessInfo.processInfo.arguments containsObject:@"--test-recall-instruction"]) return 0;
         NSApplication *app=NSApplication.sharedApplication;
         if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"AirlockDisposableLaunchFixture"] boolValue]) {
