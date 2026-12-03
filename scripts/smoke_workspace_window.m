@@ -138,6 +138,11 @@ static void checkClientLaunch(PrivacyLauncher *launcher, NSBundle *fixture, NSSt
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
         umask(0077);
+        require(ClaudeSettingsURL([NSURL URLWithString:@"https://claude.ai/new#settings/personalization"]),@"new Claude settings recognized");
+        require(ClaudeSettingsURL(@"https://claude.ai/settings/account"),@"account settings recognized");
+        require(!ClaudeSettingsURL(@"https://claude.ai/chat/abc") && !ClaudeSettingsURL(@"https://claude.ai.example/settings") &&
+                !ClaudeSettingsURL(@"https://example.org/#settings/personalization") && !ClaudeSettingsURL(@"https://claude.ai:8443/settings") &&
+                !ClaudeSettingsURL(nil),@"only Claude settings may be edited");
         NSString *existingPreferences=@"Use short paragraphs.\nKeep my formatting.";
         NSString *appended=ClaudeInstructionsWithRecall(existingPreferences);
         require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");

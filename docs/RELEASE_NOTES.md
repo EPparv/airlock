@@ -1,3 +1,7 @@
+# Airlock 0.11.14
+
+Claude Desktop setup checks account instructions for the currently signed-in account when connecting with shareable memories. After switching accounts, run Connect Claude again.
+
 # Airlock 0.11.13
 
 When you enable shareable memories for Claude Desktop, Airlock can add an account instruction to search before answering personal questions. The Mac app asks for Accessibility access for this step. Existing instructions are preserved. If setup cannot finish, retry or copy the rule into Claude settings. Claude may ask you to allow tool calls.

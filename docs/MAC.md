@@ -16,13 +16,15 @@ Open **Connect agent** and choose the app. Supported desktop clients open with a
 
 Airlock records when the agent completes its MCP handshake, discovers tools, makes a tool call or reads shared context. The `privacy_status` check works with zero shared records. Send the prepared request if the agent opens a draft. Grant access to records separately in Airlock.
 
+**Using another Claude account on the same Mac.** Sign in to the intended account in Claude Desktop, then choose Claude in Airlock. Account instructions belong to the signed-in Claude account, while the local connector can survive switching accounts. Airlock can append its recall rule under **Settings → Your Claude → Instructions** when you approve setup. The Mac app needs Accessibility permission to edit that field. It can also show the rule for manual setup. To check recall, ask an ordinary question about a saved memory in a new chat and check for a matching context request in Airlock.
+
 To set up a new local agent in a custom profile, unlock the personal workspace, then open **Connect agent → Advanced setup**. Choose the app and select **Configure access or profile**. Under **More settings → Client settings**, turn off **Save to the default profile on this Mac**. Connect and choose **Copy configuration**. Paste it in the agent’s custom profile. The configuration references an expiring credential stored on your Mac.
 
 | Client | What Connect opens | Your next action |
 | --- | --- | --- |
 | Codex | A new local Codex draft in Airlock’s dedicated workspace. The current Mac app is named ChatGPT. If only the CLI is available, Terminal checks the Airlock registration. | Send the desktop draft. If you switch chats yourself, select **Codex → This computer** to use the Mac server. The CLI registration check runs automatically. |
 | Cursor | A new Cursor draft with the status request. | Send the draft. Enable Airlock if Cursor asks. |
-| Claude Desktop | A new Claude chat with the status request filled in. | Send the draft. Allow the tool if Claude asks. |
+| Claude Desktop | With shareable memories enabled, the native Mac app checks the signed-in account’s recall instruction before opening a new chat. | Approve setup for the intended account. Allow the lookup if Claude asks. |
 | Claude Code | A Claude Code draft in the Claude Mac app. If only the CLI is available, Terminal checks the Airlock registration. | Send the desktop draft. The CLI check runs automatically. |
 | VS Code with GitHub Copilot | A private workspace with the Airlock status prompt selected. | Choose **Run in Chat**. Review any workspace or tool trust prompt from VS Code. |
 | Muse Code | Terminal offers a tool discovery check using Muse’s built-in offline provider. | Press **Return** to trust a new empty Airlock folder for this run. Airlock shows when Muse discovers its tools. |

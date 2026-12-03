@@ -16,19 +16,41 @@ static id ClaudeAttribute(id node, CFStringRef key) {
     return nil;
 }
 
-// Look only for named controls in Claude's own window or its application menu.
-static id ClaudeControl(id root, NSString *role, NSArray<NSString *> *names) {
+static id ClaudeFind(id root, BOOL (^matches)(id)) {
     if (!root) return nil;
     NSMutableArray *pending = [NSMutableArray arrayWithObject:root];
     for (NSUInteger i = 0; i < pending.count && i < 1800; i++) {
         id node = pending[i];
-        if ([ClaudeAttribute(node, kAXRoleAttribute) isEqual:role] &&
-            ([names containsObject:ClaudeAttribute(node, kAXTitleAttribute) ?: @""] ||
-             [names containsObject:ClaudeAttribute(node, kAXDescriptionAttribute) ?: @""])) return node;
+        if (matches(node)) return node;
         NSArray *children = ClaudeAttribute(node, kAXChildrenAttribute);
         if ([children isKindOfClass:NSArray.class]) [pending addObjectsFromArray:children];
     }
     return nil;
+}
+
+static id ClaudeControl(id root, NSString *role, NSArray<NSString *> *names) {
+    return ClaudeFind(root, ^BOOL(id node) {
+        return [ClaudeAttribute(node, kAXRoleAttribute) isEqual:role] &&
+            ([names containsObject:ClaudeAttribute(node, kAXTitleAttribute) ?: @""] ||
+             [names containsObject:ClaudeAttribute(node, kAXDescriptionAttribute) ?: @""]);
+    });
+}
+
+static BOOL ClaudeSettingsURL(id value) {
+    NSURL *url = [value isKindOfClass:NSURL.class] ? value :
+        ([value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil);
+    return [url.scheme.lowercaseString isEqual:@"https"] && [url.host.lowercaseString isEqual:@"claude.ai"] &&
+        !url.user && !url.password && (!url.port || url.port.integerValue == 443) &&
+        ([url.path isEqual:@"/settings"] || [url.path hasPrefix:@"/settings/"] ||
+         [url.fragment isEqual:@"settings"] || [url.fragment hasPrefix:@"settings/"]);
+}
+
+static id ClaudeSettingsArea(id app) {
+    id window = ClaudeAttribute(app, kAXFocusedWindowAttribute);
+    return ClaudeFind(window, ^BOOL(id node) {
+        return [ClaudeAttribute(node, kAXRoleAttribute) isEqual:@"AXWebArea"] &&
+            ClaudeSettingsURL(ClaudeAttribute(node, kAXURLAttribute));
+    });
 }
 
 static id ClaudeWait(id (^lookup)(void)) {
@@ -49,19 +71,32 @@ static NSString *ClaudeInstallRecall(pid_t pid) {
     id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
     // Electron exposes the complete web accessibility tree on request.
     AXUIElementSetAttributeValue((__bridge AXUIElementRef)app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
-    id (^window)(void) = ^id { return ClaudeAttribute(app, kAXFocusedWindowAttribute); };
-    id (^field)(void) = ^id { return ClaudeControl(window(), @"AXTextArea", @[@"Instructions for Claude"]); };
-    id (^save)(void) = ^id { return ClaudeControl(window(), @"AXButton", @[@"Save changes"]); };
-    id entry = field();
-    if (!entry) {
-        id menu = ClaudeAttribute(app, kAXMenuBarAttribute);
-        id appMenu = ClaudeControl(menu, @"AXMenuBarItem", @[@"Claude"]);
+    id (^field)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXTextArea", @[@"Instructions for Claude"]); };
+    id (^save)(void) = ^id {
+        id button = ClaudeControl(ClaudeSettingsArea(app), @"AXButton", @[@"Save changes"]);
+        return [ClaudeAttribute(button, kAXEnabledAttribute) boolValue] ? button : nil;
+    };
+    id area = ClaudeSettingsArea(app);
+    if (!area) {
+        // Launch Services can report success before a freshly started Claude has a menu bar.
+        id appMenu = ClaudeWait(^id {
+            return ClaudeControl(ClaudeAttribute(app, kAXMenuBarAttribute), @"AXMenuBarItem", @[@"Claude"]);
+        });
         id (^settingsItem)(void) = ^id { return ClaudeControl(appMenu, @"AXMenuItem", @[@"Settings…", @"Settings..."]); };
         id settings = settingsItem();
         if (!settings && ClaudePress(appMenu)) settings = ClaudeWait(settingsItem);
         if (!ClaudePress(settings)) return @"Open Settings in Claude Desktop and retry.";
-        id tab = ClaudeWait(^id { return ClaudeControl(window(), @"AXButton", @[@"Your Claude"]); });
-        if (!ClaudePress(tab) || !(entry = ClaudeWait(field))) return @"Open Your Claude in Claude Desktop settings and retry.";
+        area = ClaudeWait(^id { return ClaudeSettingsArea(app); });
+    }
+    if (!area) return @"Sign in to Claude Desktop and open Settings, then retry.";
+    id entry = field();
+    if (!entry) {
+        id tab = ClaudeWait(^id {
+            id current = ClaudeSettingsArea(app);
+            return ClaudeControl(current, @"AXButton", @[@"Your Claude"]) ?:
+                ClaudeControl(current, @"AXButton", @[@"Account"]);
+        });
+        if (!ClaudePress(tab) || !(entry = ClaudeWait(field))) return @"Open Instructions for Claude in your account settings and retry.";
     }
     if (save()) return @"Finish saving or discarding your existing Claude edits, then retry.";
     NSString *original = ClaudeAttribute(entry, kAXValueAttribute);
@@ -73,12 +108,18 @@ static NSString *ClaudeInstallRecall(pid_t pid) {
     id selection = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &end));
     AXUIElementRef text = (__bridge AXUIElementRef)entry;
     if (AXUIElementSetAttributeValue(text, kAXFocusedAttribute, kCFBooleanTrue) != kAXErrorSuccess ||
-        AXUIElementSetAttributeValue(text, kAXSelectedTextRangeAttribute, (__bridge CFTypeRef)selection) != kAXErrorSuccess ||
-        ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:original] ||
-        AXUIElementSetAttributeValue(text, kAXSelectedTextAttribute, (__bridge CFStringRef)[updated substringFromIndex:original.length]) != kAXErrorSuccess)
-        return @"Claude could not accept the instruction automatically.";
+        ![entry isEqual:field()] || ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:original])
+        return @"Review the active Claude account and retry.";
+    BOOL inserted = AXUIElementSetAttributeValue(text, kAXSelectedTextRangeAttribute, (__bridge CFTypeRef)selection) == kAXErrorSuccess &&
+        [ClaudeAttribute(entry, kAXValueAttribute) isEqual:original] &&
+        AXUIElementSetAttributeValue(text, kAXSelectedTextAttribute, (__bridge CFStringRef)[updated substringFromIndex:original.length]) == kAXErrorSuccess;
+    if (!inserted && original.length == 0 && [entry isEqual:field()] && [ClaudeAttribute(entry, kAXValueAttribute) isEqual:@""]) {
+        // Some Electron text areas implement AXValue but not insertion into an empty selection.
+        inserted = AXUIElementSetAttributeValue(text, kAXValueAttribute, (__bridge CFStringRef)updated) == kAXErrorSuccess;
+    }
+    if (!inserted) return @"Claude could not accept the instruction automatically.";
     id button = ClaudeWait(save);
-    if (![ClaudeAttribute(entry, kAXValueAttribute) isEqual:updated] || !ClaudePress(button))
+    if (![entry isEqual:field()] || ![ClaudeAttribute(entry, kAXValueAttribute) isEqual:updated] || !ClaudePress(button))
         return @"Review the instruction field in Claude and choose Save changes.";
     id confirmed = ClaudeWait(^id {
         id current = field();

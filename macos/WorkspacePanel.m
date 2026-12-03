@@ -117,18 +117,11 @@ static NSData *AirlockPhonePairingPNG(NSString *url) {
     } else if ([action isEqual:@"check"] && self.checkUpdates) {
         reply(@YES,nil);
         dispatch_async(dispatch_get_main_queue(),self.checkUpdates);
-    } else if ([action isEqual:@"configure-claude-recall"] || [action isEqual:@"claude-recall-configured"]) {
-        NSString *identifier=value[@"id"];
-        if (![self.view.URL.path isEqual:@"/workspace/personal"] || value.count != 2 ||
-            ![identifier isKindOfClass:NSString.class] || !identifier.length || identifier.length>128) {
+    } else if ([action isEqual:@"configure-claude-recall"]) {
+        if (![self.view.URL.path isEqual:@"/workspace/personal"] || value.count != 1) {
             reply(nil, @"Open your personal Airlock workspace."); return;
         }
-        NSString *key=[@"AirlockClaudeRecall." stringByAppendingString:identifier];
-        if ([action isEqual:@"claude-recall-configured"]) {
-            reply(@([NSUserDefaults.standardUserDefaults boolForKey:key]),nil); return;
-        }
         ConfigureClaudeRecall(^(NSString *error){
-            [NSUserDefaults.standardUserDefaults setBool:!error forKey:key];
             reply(error ? @{@"saved":@NO, @"message":error, @"rule":ClaudeRecallRule} : @{@"saved":@YES}, nil);
         });
     } else if ([action isEqual:@"phone-qr"] || [action isEqual:@"phone-proof-qr"]) {
