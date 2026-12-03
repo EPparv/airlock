@@ -185,7 +185,7 @@ def _vscode():
     return _result('unavailable', 'Install Visual Studio Code on this Mac, then choose Connect again.')
 
 
-def open_agent(agent):
+def open_agent(agent, *, memory_library=False):
     """Open the fixed route for a personal, configured connection; verify use via gateway receipts."""
     if not isinstance(agent, str) or agent not in LOCAL_AGENTS:
         raise Denied('Choose a supported Mac agent.')
@@ -194,13 +194,15 @@ def open_agent(agent):
     try:
         if agent in DESKTOP:
             name, bundle_id, base = DESKTOP[agent]
-            url = base + quote(STATUS_PROMPT, safe='')
+            prompt = 'What do you remember about how I like to work?' if memory_library else STATUS_PROMPT
+            url = base + quote(prompt, safe='')
             if agent == 'codex':
                 # The combined ChatGPT desktop app can have a remote or non-Codex
                 # chat active. Select an explicit local workspace for the stdio server.
                 url += '&path=' + quote(str(_work_folder(agent)), safe='')
             if _open(bundle_id, url):
-                return _result('draft', f'Opened {name} with the Airlock status request ready to send.')
+                request = 'a sample memory question' if memory_library else 'the Airlock status request'
+                return _result('draft', f'Opened {name} with {request} ready to send.')
             if agent not in TERMINAL_CHECKS:
                 return _result('unavailable', f'Install the Mac app for {name}, then choose Connect again.')
         if agent == 'vscode':

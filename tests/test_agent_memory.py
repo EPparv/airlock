@@ -282,3 +282,27 @@ def test_reset_updates_tokens_and_revokes_previous_credentials(env):
     with pytest.raises(Denied):g.authenticate(old)
     new=(g.store.path.parent/'codex.token').read_text()
     assert new!=old and g.authenticate(new)['agent']=='codex'
+
+
+def test_library_recall_follows_current_permissions_without_record_selection(env):
+    g, memory, _ = env
+    connection = grant(env, 'codex')
+    memory.configure(connection['id'], [], disclose=True, memory_library=True)
+    original = g.sources.library
+    base = next(row for row in original() if row['kind'] == 'memories')
+    extra = dict(base, source_id='new-preference', text='I prefer juniper stationery.', device_only=False)
+    g.sources.library = lambda: [*original(), extra, dict(extra, source_id='private', device_only=True,
+                                                        text='My juniper secret is moonstone.')]
+    query = 'Which stationery do I prefer?'
+    result = call(env, 'codex', 'get_private_context', query=query)
+    assert 'juniper stationery' in str(result['items'])
+    assert 'moonstone' not in str(result)
+    assert all(item['kind'] == 'memories' for item in result['items'])
+    before = call(env, 'codex', 'context_status')['revision']
+    memory.keep_local('memories:new-preference', True)
+    assert 'juniper stationery' not in str(call(env, 'codex', 'get_private_context', query=query)['items'])
+    assert call(env, 'codex', 'context_status')['revision'] != before
+    assert not grant(env, 'ironclaw')['scope'].get('memory_library')
+    memory.configure(connection['id'], [])
+    with pytest.raises(Denied):
+        call(env, 'codex', 'get_private_context', query=query)

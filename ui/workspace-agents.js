@@ -18,7 +18,7 @@ async function launchOptions() {
 async function drawAgentPicker(host) {
   const available = await launchOptions();
   note(host, preview ? 'Try a sample connection with fictional data.' :
-    'Choose an agent to open it. New connections share no memories. Existing permissions carry over.');
+    'Choose an agent to connect or manage its memory access.');
   const search = input('search');
   search.className = 'search agent-search';
   search.placeholder = 'Find an agent';
@@ -171,6 +171,13 @@ async function startAgentConnection(agent) {
     if (!(await launchOptions()).includes(agent)) {
       return await showHandoff(agent, {method:'mac', message:'Open Airlock on your Mac to connect ' + names[agent] + '.'});
     }
+    if (localAgents.includes(agent)) {
+      const ws = await api('workspace-state');
+      const matches = ws.agents.filter(a => a.name === agent && active(a) && !a.cloud_client);
+      if (!matches.length || matches.some(a => a.scope && !a.scope.memory_library && !a.scope.records.length)) {
+        return await go('agent', {agent, from:'connect', onboarding:true});
+      }
+    }
     const result = await api('workspace-quick-connect', {agent, approved:true});
     return await showHandoff(agent, result);
   } catch (error) {
@@ -231,10 +238,17 @@ function watchHandoff(host, opt, headline, detail) {
         return;
       }
       const fresh = field => before[field] !== undefined && status[field] != null && status[field] !== before[field];
+      if (fresh('last_context_read')) {
+        clearRecovery();
+        headline.textContent = 'Memory searched';
+        detail.textContent = name + ' requested context for this conversation.';
+        return;
+      }
       if (fresh('last_call')) {
         clearRecovery();
         headline.textContent = 'Connected';
-        detail.textContent = name + ' called an Airlock tool.';
+        detail.textContent = name + ' called a tool. Waiting for a memory search.';
+        if (calls < 40) setTimeout(poll, ++calls < 8 ? 1000 : 5000);
         return;
       }
       const discovered = fresh('last_discovery');
@@ -309,8 +323,8 @@ addPage('connections', 'Connected agents', 'privacy', async (host, options, bar)
   const list = el('div', null, 'menu');
   host.append(list);
   if (!current.length) empty(list, 'No agents connected.');
-  for (const a of current) item(list, connectionName(a), a.scope ? (a.scope.records.length +
-      ' selected · ' + (a.last_read ? 'Last read ' + when(a.last_read) : a.last_call != null ? 'Tool call received' : a.last_discovery != null ? 'Tools discovered' : a.last_initialized != null ? 'Agent connected' : 'Awaiting first call')) :
+  for (const a of current) item(list, connectionName(a), a.scope ? ((a.scope.memory_library ? 'Shareable memories' : a.scope.records.length + ' selected') +
+      ' · ' + (a.last_read ? 'Last read ' + when(a.last_read) : a.last_call != null ? 'Tool call received' : a.last_discovery != null ? 'Tools discovered' : a.last_initialized != null ? 'Agent connected' : 'Awaiting first call')) :
     'Existing ' + a.mode + ' connection', () => go('agent', {
       id: a.id,
       agent: a.name
@@ -420,7 +434,10 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   const context = await api('client-context');
   const records = context.records || [],
     scope = existing?.scope;
-  if (!existing) note(form, 'You can connect now and choose what to share later.');
+  const library = localAgents.includes(agent) && check(form, 'Let ' + names[agent] +
+    ' use my shareable memories', !!scope?.memory_library);
+  if (library) note(form, 'For personal questions, the agent can search current and future memories and receive relevant filtered excerpts. Device-only and sensitive memories stay private.');
+
   const choices = details(form, 'Shared records'),
     summary = choices.parentElement.querySelector('summary'),
     checks = [];
@@ -450,6 +467,11 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   };
   for (const [, c] of checks) c.onchange = count;
   count();
+  if (library) {
+    const updateMode = () => { choices.parentElement.hidden = library.checked; };
+    library.onchange = updateMode;
+    updateMode();
+  }
   const advanced = details(form, 'More settings');
   const devices = advanced;
   const mail = check(devices, 'Request a follow-up to the selected email', existing?.device?.mail);
@@ -457,6 +479,11 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     ?.calendar);
   const proposals = check(devices, 'Propose memory updates', existing?.proposals);
   const compute = check(devices, 'Allow private tasks on selected records', scope?.compute);
+  if (library) {
+    const toggle = library.onchange;
+    library.onchange = () => { toggle(); compute.disabled = library.checked; };
+    library.onchange();
+  }
   note(devices, 'Sending mail and releasing a private task result each require your approval.');
   const readLimits = existing ? null : limits(details(advanced, 'Connection limits',
     el('p', 'Access ends when either limit is reached.', 'hint')));
@@ -497,14 +524,15 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
     }
   }
   const connectLabel = () => (available.includes(agent) && install?.checked ? 'Connect & open ' : 'Connect ') + names[agent];
-  const submit = formAction(form, existing ? 'Save access' : connectLabel(), async () => {
-    const selected = checks.filter(([, c]) => c.value !== 'off');
+  const submit = formAction(form, existing ? (opt.onboarding ? 'Save & open ' + names[agent] : 'Save access') : connectLabel(), async () => {
+    const selected = library.checked ? [] : checks.filter(([, c]) => c.value !== 'off');
     const response = await api('workspace-connect', {
       agent,
       identifier: existing?.id || '',
       selection: Object.fromEntries(selected.map(([r]) => [r.ref, r.text_hash])),
       excerpt_selection: selected.filter(([, c]) => c.value === 'excerpt').map(([r]) => r.ref),
-      compute: compute.checked || selected.some(([, c]) => c.value === 'private'),
+      memory_library: !!library.checked,
+      compute: !library.checked && compute.checked || selected.some(([, c]) => c.value === 'private'),
       proposals: proposals.checked,
       mail: mail.checked,
       calendar: calendar.checked,
@@ -512,6 +540,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
       ...(readLimits ? readLimits() : {})
     });
     if (existing) {
+      if (opt.onboarding && existing.installed) return openSavedAgent(agent, existing.id);
       await go('connections');
       flash('Access saved.');
       return;

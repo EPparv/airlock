@@ -267,6 +267,9 @@ class Gateway:
                 elif tool == 'context_status':
                     visible=[]
                     capability='disclose' if snapshot['scope'].get('disclose') else 'compute'
+                    if snapshot['scope'].get('memory_library'):
+                        rows = memory.snapshot()
+                        visible = [(ref, digest(rows[ref])) for ref in sorted(memory.readable_refs(snapshot, rows))]
                     for ref in snapshot['scope']['records']:
                         try:visible.extend(memory.resolve(snapshot,[ref],capability=capability))
                         except Denied:continue
@@ -337,6 +340,8 @@ class Gateway:
                 from .agent_memory import AgentMemory
                 result['scope_selection'] = AgentMemory(self).public_scope(snapshot)
                 result['scope'] = 'Owner-selected local memories and skills. Excerpt disclosure and private computation are separate permissions. Proposals need owner review; computation and result release need separate approval. Private device actions require a separately assigned handle and local approval for writes.'
+                if snapshot['scope'].get('memory_library'):
+                    result['scope'] = 'Search current and future shareable memories for relevant filtered excerpts. Device-only and sensitive records are excluded.'
             if snapshot.get('mode')=='automatic' and tool in ('run_local_skill','prepare_private_brief'):
                 # A long-running local action must not return evidence filtered
                 # before the owner added a private phrase during execution.

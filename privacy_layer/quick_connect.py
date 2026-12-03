@@ -130,7 +130,10 @@ class QuickConnections:
                 launch = open_provider('dot')
             else:
                 from .agent_launch import open_agent
-                launch = open_agent(agent)
+                if grant and grant['scope'].get('memory_library'):
+                    launch = open_agent(agent, memory_library=True)
+                else:
+                    launch = open_agent(agent)
         except (OSError, RuntimeError, ValueError, Denied):
             return dict(result, method='unavailable', message='Your access was saved. Try opening the agent again.')
         return {**result, **{k:launch[k] for k in ('opened','drafted','method','message')}}

@@ -1,3 +1,7 @@
+# Airlock 0.11.11
+
+On Mac, select an agent and enable **Let this agent use my shareable memories** to allow relevant excerpts from current and future memories. In a new chat, ask an ordinary question about a saved preference or project. Check **Last context request** to see whether the agent looked it up. Existing connections require opt-in.
+
 # Airlock 0.11.10
 
 Pair your iPhone with one QR scan. Select the records on your Mac, choose **Create pairing link**, then scan and tap **Connect to Mac** in Safari. If the temporary link needs verification, enter the eight digits from Safari on your Mac and choose **Approve iPhone**. The same Safari tab completes the connection.
