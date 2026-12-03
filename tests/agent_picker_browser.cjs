@@ -118,7 +118,7 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
   // The Mac grant remains the same when Claude switches accounts. Only the
   // native settings adapter can see which account currently owns the field.
   await evaluate(`window.recallFixture = {account:'A', checked:[]};
-    Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{airlockSettings:{
+    void Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{airlockSettings:{
       async postMessage({action}) {
         if (action !== 'configure-claude-recall') throw Error('Unexpected recall action: '+action);
         recallFixture.checked.push(recallFixture.account);
