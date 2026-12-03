@@ -44,6 +44,22 @@ def test_vendor_draft_is_targeted_and_contains_only_fixed_request(mac, agent, bu
     assert not parsed.fragment and 'privacy_status' in launcher.STATUS_PROMPT
 
 
+def test_claude_shareable_memory_drafts_setup_on_connect_and_reconnect(mac):
+    for _ in range(2):
+        result = launcher.open_agent('claude-desktop', memory_library=True)
+        assert result['drafted'] and 'ready to send' in result['message']
+    assert len(mac) == 2 and mac[0] == mac[1]
+    bundle, raw = mac[0]
+    assert bundle == 'com.anthropic.claudefordesktop' and raw.split('?')[0] == 'claude://claude.ai/new'
+    assert parse_qs(urlparse(raw).query) == {'q': [launcher.CLAUDE_RECALL_SETUP_PROMPT]}
+    prompt = launcher.CLAUDE_RECALL_SETUP_PROMPT
+    for expected in ('privacy_status', 'Do not retrieve or save any Airlock records', 'account-wide Instructions',
+                     'get_private_context', 'built-in memory', 'only that lookup preference'):
+        assert expected in prompt
+    assert launcher.open_agent('claude-desktop', memory_library=False)['drafted']
+    assert parse_qs(urlparse(mac[-1][1]).query) == {'q': [launcher.STATUS_PROMPT]}
+
+
 @pytest.mark.parametrize(('agent','expected','mcp_args'), [
     ('gemini-cli','gemini',['mcp', 'list']),
     ('openclaw','openclaw',['mcp', 'doctor','airlock','--probe']),

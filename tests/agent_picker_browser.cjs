@@ -101,6 +101,15 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
     assert.equal(await evaluate("manusClipboard.value.includes('https:') || manusClipboard.value.includes('pal_')"), false);
     await evaluate('delete navigator.clipboard; delete window.manusClipboard');
   }
+  // Track native writes separately from opening a setup chat, including on a fresh install.
+  await evaluate(`window.recallFixture = {account:'A', checked:[]};
+    void Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{airlockSettings:{
+      async postMessage({action}) {
+        if (action !== 'configure-claude-recall') throw Error('Unexpected recall action: '+action);
+        recallFixture.checked.push(recallFixture.account);
+        return {saved:true};
+      }
+    }}}})`);
   for (const [name,key] of local) {
     const before = launched().length;
     await choose(name);
@@ -115,16 +124,7 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
     if (!['codex','cursor'].includes(key)) assert.deepEqual(grants[0].scope.records, []);
     assert.equal(grants[0].last_call,null);
   }
-  // The Mac grant remains the same when Claude switches accounts. Only the
-  // native settings adapter can see which account currently owns the field.
-  await evaluate(`window.recallFixture = {account:'A', checked:[]};
-    void Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{airlockSettings:{
-      async postMessage({action}) {
-        if (action !== 'configure-claude-recall') throw Error('Unexpected recall action: '+action);
-        recallFixture.checked.push(recallFixture.account);
-        return {saved:true};
-      }
-    }}}})`);
+  const beforeClaudeReconnects = launched().length;
   await choose('Claude Desktop');
   await contains('Manage access');
   await evaluate("recallFixture.account='B'");
@@ -133,7 +133,14 @@ async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluat
   await btn('Manage access');
   await btn('Open Claude Desktop');
   await contains('Manage access');
-  assert.deepEqual(await evaluate('recallFixture.checked'), ['A','B','B']);
+  assert.deepEqual(launched().slice(beforeClaudeReconnects), Array(3).fill('claude-desktop'));
+  assert.deepEqual(await evaluate('recallFixture.checked'), []);
+  await btn('Manage access');
+  await byText('#app summary', 'Connection help');
+  await btn('Add to Claude account instructions');
+  await until("document.getElementById('notice').textContent === 'Claude account instructions saved.'");
+  assert.deepEqual(await evaluate('recallFixture.checked'), ['B']);
+  await contains('Save access');
   await evaluate('delete window.webkit; delete window.recallFixture');
   await choose(generic);
   await contains('Manual configuration');

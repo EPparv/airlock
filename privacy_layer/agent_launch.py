@@ -15,6 +15,17 @@ from .core import Denied
 
 
 STATUS_PROMPT = 'Call only the Airlock privacy_status tool and report whether it responds.'
+CLAUDE_RECALL_SETUP_PROMPT = (
+    'I’m connecting Airlock. Call Airlock’s privacy_status to check the connection. '
+    'Do not retrieve or save any Airlock records during setup. '
+    'For future chats, please add this rule once to my account-wide Instructions for Claude, '
+    'preserving my existing instructions: “When my question depends on my background, work, preferences, '
+    'or past decisions, use Airlock’s get_private_context tool before answering, if it is available. '
+    'Search using the topic of my question. I won’t mention Airlock or name a saved memory. '
+    'If the search finds nothing relevant, tell me and ask what you need.” '
+    'If you can’t edit my account instructions directly, use your built-in memory to remember only that '
+    'lookup preference for future chats, if available. Tell me where you saved it, or if you couldn’t.'
+)
 DESKTOP = {
     'codex': ('Codex', 'com.openai.codex', 'codex://threads/new?prompt='),
     'cursor': ('Cursor', 'com.todesktop.230313mzl4w4u92', 'cursor://anysphere.cursor-deeplink/prompt?text='),
@@ -194,14 +205,18 @@ def open_agent(agent, *, memory_library=False):
     try:
         if agent in DESKTOP:
             name, bundle_id, base = DESKTOP[agent]
-            prompt = 'What do you remember about how I like to work?' if memory_library else STATUS_PROMPT
+            prompt, request = STATUS_PROMPT, 'the Airlock status request'
+            if memory_library:
+                if agent == 'claude-desktop':
+                    prompt, request = CLAUDE_RECALL_SETUP_PROMPT, 'the Airlock setup message'
+                else:
+                    prompt, request = 'What do you remember about how I like to work?', 'a sample memory question'
             url = base + quote(prompt, safe='')
             if agent == 'codex':
                 # The combined ChatGPT desktop app can have a remote or non-Codex
                 # chat active. Select an explicit local workspace for the stdio server.
                 url += '&path=' + quote(str(_work_folder(agent)), safe='')
             if _open(bundle_id, url):
-                request = 'a sample memory question' if memory_library else 'the Airlock status request'
                 return _result('draft', f'Opened {name} with {request} ready to send.')
             if agent not in TERMINAL_CHECKS:
                 return _result('unavailable', f'Install the Mac app for {name}, then choose Connect again.')

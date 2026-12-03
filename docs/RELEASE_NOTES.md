@@ -1,3 +1,7 @@
+# Airlock 0.11.16
+
+Connect Claude Desktop with shareable memories enabled, then send the setup prompt Airlock opens in Claude. If Claude says it cannot save an account-wide instruction from chat, or its built-in memory is off, use the optional account settings setup in Airlock for recall across chats.
+
 # Airlock 0.11.15
 
 Fixes a Mac setup issue that could leave Claude Desktop’s account instructions empty after Accessibility access was granted.
