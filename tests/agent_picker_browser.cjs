@@ -18,7 +18,7 @@ const hostedSignup = new Map([
   ['Manus', 'https://www.manus.im/app?openConnectors=true'],
 ]);
 
-async function ownerChoices({home,btn,titled,contains,evaluate,until,launched,type,byText,freePort}) {
+async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluate,until,launched,type,byText,freePort}) {
   async function choose(name) {
     await home(); await btn('Connect agent'); await btn(name);
     await titled(name === 'Dot' ? 'Dot tunnel' : name);
@@ -104,12 +104,14 @@ async function ownerChoices({home,btn,titled,contains,evaluate,until,launched,ty
   for (const [name,key] of local) {
     const before = launched().length;
     await choose(name);
+    await acceptMemoryChoice(key === 'claude-desktop');
     assert.deepEqual(launched().slice(before), [key]);
     assert.equal(await evaluate("document.querySelector('.handoff-status')?.textContent"), 'Waiting for '+name);
     await btn('Manage access');
     await contains('Save access');
     const grants = await evaluate("api('workspace-state').then(s=>s.agents.filter(g=>g.name==="+JSON.stringify(key)+"&&!['revoked','expired'].includes(g.status)))");
     assert.equal(grants.length, 1, name);
+    if (key === 'claude-desktop') assert.equal(grants[0].scope.memory_library, true);
     if (!['codex','cursor'].includes(key)) assert.deepEqual(grants[0].scope.records, []);
     assert.equal(grants[0].last_call,null);
   }

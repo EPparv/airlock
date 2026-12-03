@@ -17,7 +17,7 @@ clients.ROOT=state/'app'
 # Only the final OS launch is replaced. The browser still uses actual owner
 # authentication, grant creation, configuration writes, and connection status.
 quick_connect.launch_options=lambda:[*sorted(agent_launch.LOCAL_AGENTS), 'dot','mcp']
-def record_open(agent):
+def record_open(agent, *, memory_library=False):
     with (state/'launched.jsonl').open('a') as log:
         log.write(json.dumps({'agent':agent})+'\n')
     return {'opened':True,'drafted':True,'method':'draft','message':'Status request prepared in the agent.'}
