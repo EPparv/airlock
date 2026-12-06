@@ -1,3 +1,7 @@
+# Airlock 0.11.18
+
+Connect Claude waits for Claude Desktop to finish starting and retries opening Settings automatically. If Claude is running with older connector settings, Airlock requests a normal quit and reopens it on the same click.
+
 # Airlock 0.11.17
 
 On Mac, choose **Connect agent → Claude Desktop** with shareable memories enabled. Airlock uses macOS Accessibility permission to append its lookup rule to the signed-in account’s **Instructions for Claude** and save it. Existing instructions are preserved. If setup stops, Airlock shows what needs attention.

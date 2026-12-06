@@ -166,6 +166,11 @@ int main(int argc,const char *argv[]) {
         require([appended isEqual:[existingPreferences stringByAppendingFormat:@"\n\n%@",ClaudeRecallRule]],@"recall setup preserves existing instructions");
         require([ClaudeInstructionsWithRecall(appended) isEqual:appended],@"recall setup is idempotent");
         require([ClaudeInstructionsWithRecall(@"") isEqual:ClaudeRecallRule],@"recall setup handles empty preferences");
+        NSDate *launch = [NSDate dateWithTimeIntervalSince1970:100];
+        require(ClaudeNeedsConfigReload(launch, [launch dateByAddingTimeInterval:1]), @"running Claude needs newly written registration");
+        require(!ClaudeNeedsConfigReload(launch, launch) && !ClaudeNeedsConfigReload(launch, [launch dateByAddingTimeInterval:-1]) &&
+                !ClaudeNeedsConfigReload(nil, launch) && !ClaudeNeedsConfigReload(launch, nil), @"current and closed clients need no restart");
+        require(!ClaudePageURL(@"file:///local/renderer") && ClaudePageURL(@"https://claude.ai/new"), @"wait for the hosted renderer before opening Settings");
         __block NSUInteger trustChecks = 0;
         require(ClaudeWaitFor(1, 0.001, ^id { return ++trustChecks == 2 ? @YES : nil; }) != nil && trustChecks == 2,
                 @"an asynchronous Accessibility grant resumes the original setup");

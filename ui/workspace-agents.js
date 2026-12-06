@@ -19,7 +19,7 @@ async function drawAgentPicker(host) {
   const available = await launchOptions();
   note(host, preview ? 'Try a sample connection with fictional data.' :
     'Choose an agent to connect or manage its memory access.');
-  if (claudeSettingsBridge('claude-desktop')) note(host, 'When shareable memories are enabled, connecting Claude Desktop adds a lookup instruction to the signed-in Claude account.');
+  if (claudeSettingsBridge('claude-desktop')) note(host, 'When shareable memories are enabled, Airlock sets up the signed-in Claude account. If connector settings changed, Airlock reopens Claude to load them.');
   const search = input('search');
   search.className = 'search agent-search';
   search.placeholder = 'Find an agent';
@@ -159,6 +159,8 @@ async function openSavedAgent(agent, id) {
     {agent, id, approved:true, ...(newChat ? {new_chat:true} : {})}));
   const bridge = claudeSettingsBridge(agent);
   if (bridge && (await api('client-status', {id})).can_configure_claude_recall) {
+    const registration = await api('workspace-reconnect', {id});
+    if (!registration.installed) return showHandoff(agent, {id, method:'review', message:registration.message});
     return finishClaudeRecall(bridge, id, open);
   }
   return open();
@@ -483,7 +485,7 @@ addPage('agent', 'Agent access', 'connect', async (host, opt, bar) => {
   if (library) note(form, 'For personal questions, the agent can search current and future memories and receive relevant filtered excerpts. Device-only and sensitive memories stay private.');
 
   if (agent === 'claude-desktop' && !preview) note(form, claudeSettingsBridge(agent)
-    ? 'With shareable memories on, Airlock appends and saves a lookup instruction in your signed-in Claude account, then opens a new chat. macOS may ask for Accessibility permission.'
+    ? 'With shareable memories on, Airlock appends and saves a lookup instruction in your signed-in Claude account, then opens a new chat. If connector settings changed, Airlock quits and reopens Claude to load them. macOS may ask for Accessibility permission.'
     : 'With shareable memories on, send the prepared message to ask Claude to remember when to search Airlock.');
   const choices = details(form, 'Shared records'),
     summary = choices.parentElement.querySelector('summary'),

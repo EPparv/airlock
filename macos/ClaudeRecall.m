@@ -36,12 +36,17 @@ static id ClaudeControl(id root, NSString *role, NSArray<NSString *> *names) {
     });
 }
 
-static BOOL ClaudeSettingsURL(id value) {
+static NSURL *ClaudePageURL(id value) {
     NSURL *url = [value isKindOfClass:NSURL.class] ? value :
         ([value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil);
-    return [url.scheme.lowercaseString isEqual:@"https"] && [url.host.lowercaseString isEqual:@"claude.ai"] &&
-        !url.user && !url.password && (!url.port || url.port.integerValue == 443) &&
-        ([url.path isEqual:@"/settings"] || [url.path hasPrefix:@"/settings/"] ||
+    if (![url.scheme.lowercaseString isEqual:@"https"] || ![url.host.lowercaseString isEqual:@"claude.ai"] ||
+        url.user || url.password || (url.port && url.port.integerValue != 443)) return nil;
+    return url;
+}
+
+static BOOL ClaudeSettingsURL(id value) {
+    NSURL *url = ClaudePageURL(value);
+    return ([url.path isEqual:@"/settings"] || [url.path hasPrefix:@"/settings/"] ||
          [url.fragment isEqual:@"settings"] || [url.fragment hasPrefix:@"settings/"]);
 }
 
@@ -141,24 +146,42 @@ static BOOL ClaudeWithPasteboard(NSPasteboard *board, NSString *suffix, BOOL (^p
     }
 }
 
+// Electron can publish a menu and a local renderer before the signed-in web view
+// can receive a Settings command. Only retry navigation, never a paste or save.
+static id ClaudeOpenSettings(id app, pid_t pid) {
+    id existing = ClaudeSettingsArea(app);
+    if (existing) return existing;
+    id page = ClaudeWaitFor(25, 0.25, ^id {
+        id window = ClaudeAttribute(app, kAXFocusedWindowAttribute);
+        return ClaudeFind(window, ^BOOL(id node) {
+            return [ClaudeAttribute(node, kAXRoleAttribute) isEqual:@"AXWebArea"] &&
+                ClaudePageURL(ClaudeAttribute(node, kAXURLAttribute)) != nil &&
+                [ClaudeAttribute(node, kAXChildrenAttribute) count] > 0;
+        });
+    });
+    if (!page) return nil;
+    for (NSUInteger attempt = 0; attempt < 2; attempt++) {
+        existing = ClaudeSettingsArea(app);
+        if (existing) return existing;
+        id menu = ClaudeControl(ClaudeAttribute(app, kAXMenuBarAttribute), @"AXMenuBarItem", @[@"Claude"]);
+        id item = ClaudeControl(menu, @"AXMenuItem", @[@"Settings…", @"Settings..."]);
+        if (!ClaudePress(item)) {
+            if (![NSRunningApplication runningApplicationWithProcessIdentifier:pid].active) return nil;
+            ClaudeKey(pid, 43, kCGEventFlagMaskCommand); // Command-comma
+        }
+        existing = ClaudeWaitFor(8, 0.2, ^id { return ClaudeSettingsArea(app); });
+        if (existing) return existing;
+    }
+    return nil;
+}
+
 static NSString *ClaudeInstallRecall(pid_t pid) {
     id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
     // Electron exposes the complete web accessibility tree on request.
     AXUIElementSetAttributeValue((__bridge AXUIElementRef)app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     id (^field)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXTextArea", @[@"Instructions for Claude"]); };
     id (^save)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXButton", @[@"Save changes"]); };
-    id area = ClaudeSettingsArea(app);
-    if (!area) {
-        // Launch Services can report success before a freshly started Claude has a menu bar.
-        id appMenu = ClaudeWait(^id {
-            return ClaudeControl(ClaudeAttribute(app, kAXMenuBarAttribute), @"AXMenuBarItem", @[@"Claude"]);
-        });
-        id (^settingsItem)(void) = ^id { return ClaudeControl(appMenu, @"AXMenuItem", @[@"Settings…", @"Settings..."]); };
-        id settings = settingsItem();
-        if (!settings && ClaudePress(appMenu)) settings = ClaudeWait(settingsItem);
-        if (!ClaudePress(settings)) return @"Open Settings in Claude Desktop and retry.";
-        area = ClaudeWait(^id { return ClaudeSettingsArea(app); });
-    }
+    id area = ClaudeOpenSettings(app, pid);
     if (!area) return @"Sign in to Claude Desktop and open Settings, then retry.";
     id entry = field();
     if (!entry) {
@@ -241,19 +264,46 @@ static void OpenClaudeForRecall(NSURL *url, void (^finish)(NSString *)) {
         }];
 }
 
+static BOOL ClaudeNeedsConfigReload(NSDate *launch, NSDate *configChange) {
+    return launch && configChange && [configChange compare:launch] == NSOrderedDescending;
+}
+
+static void StartClaudeRecall(NSURL *url, void (^finish)(NSString *)) {
+    NSRunningApplication *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:ClaudeBundleID].firstObject;
+    NSString *config = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Claude/claude_desktop_config.json"];
+    NSDate *changed = [[NSFileManager.defaultManager attributesOfItemAtPath:config error:nil] fileModificationDate];
+    if (!ClaudeNeedsConfigReload(running.launchDate, changed)) {
+        OpenClaudeForRecall(url, finish);
+        return;
+    }
+    // A normal quit allows Claude to present its own unsaved-work dialog.
+    // Never kill the process or dismiss that dialog on the user's behalf.
+    if (![running terminate]) {
+        finish(@"Claude is still using its previous connector settings. Finish any open work and quit Claude to continue.");
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        id stopped = ClaudeWaitFor(45, 0.25, ^id { return running.terminated ? @YES : nil; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (stopped) OpenClaudeForRecall(url, finish);
+            else finish(@"Claude is still open. Finish any open work or respond to its quit dialog, then retry.");
+        });
+    });
+}
+
 static void ConfigureClaudeRecall(void (^finish)(NSString *)) {
     NSURL *url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:ClaudeBundleID];
     if (!url) { finish(@"Install Claude Desktop before setting up automatic recall."); return; }
     if (AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES})) {
-        OpenClaudeForRecall(url, finish);
+        StartClaudeRecall(url, finish);
         return;
     }
     // The first trust check returns before macOS displays its permission dialog.
     // Keep the user's original Connect action alive while they grant access.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        id granted = ClaudeWaitFor(35, 0.5, ^id { return AXIsProcessTrusted() ? @YES : nil; });
+        id granted = ClaudeWaitFor(120, 0.5, ^id { return AXIsProcessTrusted() ? @YES : nil; });
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (granted) { OpenClaudeForRecall(url, finish); return; }
+            if (granted) { StartClaudeRecall(url, finish); return; }
             NSString *path = [NSBundle.mainBundle.bundlePath stringByAbbreviatingWithTildeInPath];
             finish([NSString stringWithFormat:@"In System Settings → Privacy & Security → Accessibility, allow the copy at %@. If an older Airlock entry is already on, remove that entry and add this copy, then retry.", path]);
         });
