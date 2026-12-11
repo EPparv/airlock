@@ -175,6 +175,20 @@ static id ClaudeOpenSettings(id app, pid_t pid) {
     return nil;
 }
 
+// Claude may restore the account pane before the instructions field appears.
+// Poll both controls, and never navigate away from an editor that just loaded.
+static id ClaudeResolveEditor(id (^field)(void), id (^tab)(void), BOOL (^press)(id)) {
+    __block id entry = nil;
+    id control = ClaudeWait(^id {
+        entry = field();
+        return entry ?: tab();
+    });
+    if (entry || !control) return entry;
+    entry = field();
+    if (entry) return entry;
+    return press(control) ? ClaudeWait(field) : field();
+}
+
 static NSString *ClaudeInstallRecall(pid_t pid) {
     id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
     // Electron exposes the complete web accessibility tree on request.
@@ -183,15 +197,12 @@ static NSString *ClaudeInstallRecall(pid_t pid) {
     id (^save)(void) = ^id { return ClaudeControl(ClaudeSettingsArea(app), @"AXButton", @[@"Save changes"]); };
     id area = ClaudeOpenSettings(app, pid);
     if (!area) return @"Sign in to Claude Desktop and open Settings, then retry.";
-    id entry = field();
-    if (!entry) {
-        id tab = ClaudeWait(^id {
-            id current = ClaudeSettingsArea(app);
-            return ClaudeControl(current, @"AXButton", @[@"Your Claude"]) ?:
-                ClaudeControl(current, @"AXButton", @[@"Account"]);
-        });
-        if (!ClaudePress(tab) || !(entry = ClaudeWait(field))) return @"Open Instructions for Claude in your account settings and retry.";
-    }
+    id entry = ClaudeResolveEditor(field, ^id {
+        id current = ClaudeSettingsArea(app);
+        return ClaudeControl(current, @"AXButton", @[@"Your Claude"]) ?:
+            ClaudeControl(current, @"AXButton", @[@"Account"]);
+    }, ^BOOL(id tab) { return ClaudePress(tab); });
+    if (!entry) return @"Open Instructions for Claude in your account settings and retry.";
     if (save()) return @"Finish saving or discarding your existing Claude edits, then retry.";
     NSString *original = ClaudeAttribute(entry, kAXValueAttribute);
     if (![original isKindOfClass:NSString.class]) return @"Airlock could not read the existing instruction field.";

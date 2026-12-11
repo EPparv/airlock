@@ -175,6 +175,20 @@ int main(int argc,const char *argv[]) {
         require(ClaudeWaitFor(1, 0.001, ^id { return ++trustChecks == 2 ? @YES : nil; }) != nil && trustChecks == 2,
                 @"an asynchronous Accessibility grant resumes the original setup");
         require(ClaudeWaitFor(0, 0, ^id { return nil; }) == nil,@"an ungranted permission expires without starting setup");
+        // Restoring the prior pane can expose the editor late, without any tab.
+        __block NSUInteger editorPolls = 0, tabPresses = 0;
+        id editor = [NSObject new], accountTab = [NSObject new];
+        BOOL (^selectAccount)(id) = ^BOOL(id tab) { tabPresses++; return tab == accountTab; };
+        id resolved = ClaudeResolveEditor(^id { return ++editorPolls >= 2 ? editor : nil; },
+                                          ^id { return nil; }, selectAccount);
+        require(resolved == editor && tabPresses == 0, @"delayed account editor without navigation");
+        editorPolls = 0;
+        resolved = ClaudeResolveEditor(^id { return ++editorPolls >= 2 ? editor : nil; },
+                                       ^id { return accountTab; }, selectAccount);
+        require(resolved == editor && tabPresses == 0, @"editor appeared while finding account tab");
+        resolved = ClaudeResolveEditor(^id { return tabPresses ? editor : nil; },
+                                       ^id { return accountTab; }, selectAccount);
+        require(resolved == editor && tabPresses == 1, @"switch to account tab only once");
         RecallFixturePasteboard *isolatedClipboard=[RecallFixturePasteboard new];
         NSPasteboardItem *rich=[NSPasteboardItem new], *second=[NSPasteboardItem new];
         [rich setString:@"Owner text" forType:NSPasteboardTypeString];
