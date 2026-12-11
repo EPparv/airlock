@@ -18,7 +18,7 @@ const hostedSignup = new Map([
   ['Manus', 'https://www.manus.im/app?openConnectors=true'],
 ]);
 
-async function ownerChoices({home,btn,titled,contains,evaluate,until,launched,type,byText,freePort}) {
+async function ownerChoices({acceptMemoryChoice,home,btn,titled,contains,evaluate,until,launched,type,byText,freePort}) {
   async function choose(name) {
     await home(); await btn('Connect agent'); await btn(name);
     await titled(name === 'Dot' ? 'Dot tunnel' : name);
@@ -101,18 +101,56 @@ async function ownerChoices({home,btn,titled,contains,evaluate,until,launched,ty
     assert.equal(await evaluate("manusClipboard.value.includes('https:') || manusClipboard.value.includes('pal_')"), false);
     await evaluate('delete navigator.clipboard; delete window.manusClipboard');
   }
+  // Track native writes separately from opening a setup chat, including on a fresh install.
+  await evaluate(`window.recallFixture = {account:'A', checked:[]};
+    void Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{airlockSettings:{
+      async postMessage({action}) {
+        if (action !== 'configure-claude-recall') throw Error('Unexpected recall action: '+action);
+        recallFixture.checked.push(recallFixture.account);
+        return recallFixture.failed ? {saved:false,message:'Could not save the instruction.',rule:'fixture rule'} : {saved:true};
+      }
+    }}}})`);
   for (const [name,key] of local) {
     const before = launched().length;
     await choose(name);
+    await acceptMemoryChoice(key === 'claude-desktop');
     assert.deepEqual(launched().slice(before), [key]);
     assert.equal(await evaluate("document.querySelector('.handoff-status')?.textContent"), 'Waiting for '+name);
     await btn('Manage access');
     await contains('Save access');
     const grants = await evaluate("api('workspace-state').then(s=>s.agents.filter(g=>g.name==="+JSON.stringify(key)+"&&!['revoked','expired'].includes(g.status)))");
     assert.equal(grants.length, 1, name);
+    if (key === 'claude-desktop') assert.equal(grants[0].scope.memory_library, true);
     if (!['codex','cursor'].includes(key)) assert.deepEqual(grants[0].scope.records, []);
     assert.equal(grants[0].last_call,null);
   }
+  const beforeClaudeReconnects = launched().length;
+  await choose('Claude Desktop');
+  await contains('Manage access');
+  await evaluate("recallFixture.account='B'");
+  await choose('Claude Desktop');
+  await contains('Manage access');
+  await btn('Manage access');
+  await btn('Open Claude Desktop');
+  await contains('Manage access');
+  assert.deepEqual(launched().slice(beforeClaudeReconnects), Array(3).fill('claude-desktop'));
+  assert.deepEqual(await evaluate('recallFixture.checked'), ['A','A','B','B']);
+  await contains('Opened a new Claude chat.');
+  await evaluate('recallFixture.failed=true');
+  const beforeFailedSetup = launched().length;
+  await home(); await btn('Connect agent'); await btn('Claude Desktop');
+  await until("document.querySelector('dialog[open]')?.innerText.includes('Could not save the instruction.')");
+  assert.equal(launched().length, beforeFailedSetup);
+  await byText('dialog[open] button', 'Try a setup message instead');
+  await contains('Status request prepared in the agent.');
+  assert.deepEqual(launched().slice(beforeFailedSetup), ['claude-desktop']);
+  await home(); await btn('Connect agent'); await btn('Claude Desktop');
+  await until("document.querySelector('dialog[open]')?.innerText.includes('Could not save the instruction.')");
+  await evaluate('recallFixture.failed=false');
+  await byText('dialog[open] button', 'Retry automatic setup');
+  await contains('Opened a new Claude chat.');
+  assert.equal((await evaluate('recallFixture.checked')).length, 7);
+  await evaluate('delete window.webkit; delete window.recallFixture');
   await choose(generic);
   await contains('Manual configuration');
   assert.ok((await evaluate("document.querySelector('#app pre')?.textContent"))?.includes('stdio'));

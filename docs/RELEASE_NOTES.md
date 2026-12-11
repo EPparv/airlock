@@ -1,3 +1,35 @@
+# Airlock 0.11.18
+
+Connect Claude waits for Claude Desktop to finish starting and retries opening Settings automatically. If Claude is running with older connector settings, Airlock requests a normal quit and reopens it on the same click.
+
+# Airlock 0.11.17
+
+On Mac, choose **Connect agent → Claude Desktop** with shareable memories enabled. Airlock uses macOS Accessibility permission to append its lookup rule to the signed-in account’s **Instructions for Claude** and save it. Existing instructions are preserved. If setup stops, Airlock shows what needs attention.
+
+# Airlock 0.11.16
+
+Connect Claude Desktop with shareable memories enabled, then send the setup prompt Airlock opens in Claude. If Claude says it cannot save an account-wide instruction from chat, or its built-in memory is off, use the optional account settings setup in Airlock for recall across chats.
+
+# Airlock 0.11.15
+
+Fixes a Mac setup issue that could leave Claude Desktop’s account instructions empty after Accessibility access was granted.
+
+# Airlock 0.11.14
+
+Claude Desktop setup checks account instructions for the currently signed-in account when connecting with shareable memories. After switching accounts, run Connect Claude again.
+
+# Airlock 0.11.13
+
+When you enable shareable memories for Claude Desktop, Airlock can add an account instruction to search before answering personal questions. The Mac app asks for Accessibility access for this step. Existing instructions are preserved. If setup cannot finish, retry or copy the rule into Claude settings. Claude may ask you to allow tool calls.
+
+# Airlock 0.11.12
+
+Reconnecting a Mac agent with older record permissions now offers the memory-sharing choice even if the connection already has selected notes. Save either choice once.
+
+# Airlock 0.11.11
+
+On Mac, select an agent and enable **Let this agent use my shareable memories** to allow relevant excerpts from current and future memories. In a new chat, ask an ordinary question about a saved preference or project. Check **Last context request** to see whether the agent looked it up. Existing connections require opt-in.
+
 # Airlock 0.11.10
 
 Pair your iPhone with one QR scan. Select the records on your Mac, choose **Create pairing link**, then scan and tap **Connect to Mac** in Safari. If the temporary link needs verification, enter the eight digits from Safari on your Mac and choose **Approve iPhone**. The same Safari tab completes the connection.

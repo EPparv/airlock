@@ -16,13 +16,15 @@ Open **Connect agent** and choose the app. Supported desktop clients open with a
 
 Airlock records when the agent completes its MCP handshake, discovers tools, makes a tool call or reads shared context. The `privacy_status` check works with zero shared records. Send the prepared request if the agent opens a draft. Grant access to records separately in Airlock.
 
+**Using another Claude account on the same Mac.** Sign in to the intended account, then choose **Connect agent → Claude Desktop** in the Airlock Mac app with shareable memories enabled. Airlock opens Claude’s account instructions, appends its lookup rule if missing, saves it, and opens a fresh chat. If the connection settings changed while Claude was running, Airlock asks Claude to quit normally and reopens it. Airlock waits for startup before editing. Existing instructions are preserved. macOS may ask for Accessibility access on the first connection. If setup stops, Airlock shows the failed step and offers a retry or an optional setup message. Ask Claude an ordinary question about a saved fact and check for a new context request in Airlock to verify recall.
+
 To set up a new local agent in a custom profile, unlock the personal workspace, then open **Connect agent → Advanced setup**. Choose the app and select **Configure access or profile**. Under **More settings → Client settings**, turn off **Save to the default profile on this Mac**. Connect and choose **Copy configuration**. Paste it in the agent’s custom profile. The configuration references an expiring credential stored on your Mac.
 
 | Client | What Connect opens | Your next action |
 | --- | --- | --- |
 | Codex | A new local Codex draft in Airlock’s dedicated workspace. The current Mac app is named ChatGPT. If only the CLI is available, Terminal checks the Airlock registration. | Send the desktop draft. If you switch chats yourself, select **Codex → This computer** to use the Mac server. The CLI registration check runs automatically. |
 | Cursor | A new Cursor draft with the status request. | Send the draft. Enable Airlock if Cursor asks. |
-| Claude Desktop | A new Claude chat with the status request filled in. | Send the draft. Allow the tool if Claude asks. |
+| Claude Desktop | With shareable memories enabled, the Mac app sets the lookup instruction on the signed-in account and opens a fresh chat. Other connections receive a status-check draft. | Ask a personal question in the fresh chat. Approve the lookup if Claude asks. |
 | Claude Code | A Claude Code draft in the Claude Mac app. If only the CLI is available, Terminal checks the Airlock registration. | Send the desktop draft. The CLI check runs automatically. |
 | VS Code with GitHub Copilot | A private workspace with the Airlock status prompt selected. | Choose **Run in Chat**. Review any workspace or tool trust prompt from VS Code. |
 | Muse Code | Terminal offers a tool discovery check using Muse’s built-in offline provider. | Press **Return** to trust a new empty Airlock folder for this run. Airlock shows when Muse discovers its tools. |
@@ -45,7 +47,7 @@ Muse Code is Meta’s terminal agent. For the consumer Meta Muse app, open **Con
 
 1. Open **Context & memory → Memories** and choose **Unlock workspace**. Existing approved connections can resume with their previous permissions. Importing real information is optional; fictional text also works here.
 2. Import a fictional record you want to share. From the home screen choose **Connect agent**, then choose the agent. Follow the handoff in the table above. Return to Airlock to see when the agent finds its tools or makes its first call.
-3. From the handoff choose **Manage access**, or open the agent under **Privacy & connections → Connected agents**. A new connection shows **Shared records · 0 selected**. Expand it, give one fictional record **Filtered excerpt** access and choose **Save access**. Ask the agent to retrieve that record from Airlock. Check its answer, then look for **Last read** beside the agent in **Connected agents**.
+3. Choose **Let Claude Desktop use my shareable memories** during setup (or open the agent under **Privacy & connections → Connected agents** and choose **Save access**). Ask a natural question in a fresh chat about a fictional preference you saved. Check **Last read** and the returned excerpt. To restrict access to individual notes instead, turn off library access and choose **Shared records**.
 4. Correct, retire, pin and restrict records. Ask the AI to refresh and compare responses. Review proposed memories before accepting them, then add approved notes to each relevant connection's selection. Airlock cannot silently capture hidden chats.
 5. Choose **Privacy & connections → App settings → Lock workspace**. New personal calls must fail. Quit and reopen; personal access stays closed until explicitly reopened. Saved personal data and permissions are preserved.
 6. Revoke a personal connection and verify fresh requests fail even while the personal workspace is open.

@@ -115,10 +115,10 @@ class AgentMemory:
             for g in d['grants'].values():g['policy_revision']=g.get('policy_revision',0)+1
         return {'saved':True,'message':'Correction saved. Agents must refresh context; already shared copies cannot be recalled.'}
 
-    def configure(self, identifier, records, disclose=False, compute=False, proposals=False, disclose_records=None, device_permissions=None):
+    def configure(self, identifier, records, disclose=False, compute=False, proposals=False, disclose_records=None, device_permissions=None, memory_library=None):
         if not isinstance(records, list) or len(records) > 100 or any(not isinstance(r, str) for r in records):
             raise Denied('Select up to 100 memory or skill records.')
-        if any(type(v) is not bool for v in (disclose, compute, proposals)):
+        if any(type(v) is not bool for v in (disclose, compute, proposals)) or (memory_library is not None and type(memory_library) is not bool):
             raise Denied('Choose the agent permissions.')
         rows = self.snapshot() if records else {}
         if any(not self.allowed(r, rows) for r in records):
@@ -129,6 +129,11 @@ class AgentMemory:
                 or any(type(value) is not bool for value in device_permissions.values())):
             raise Denied('Choose the device permissions.')
         scope = {'records': sorted(set(records)), 'disclose': disclose, 'compute': compute}
+        if memory_library:
+            if records or compute or not disclose:
+                raise Denied('Automatic memory access requires a separate read-only memory scope.')
+        if memory_library is not None:
+            scope['memory_library'] = memory_library
         if disclose_records is not None: scope['disclose_records'] = sorted(set(disclose_records))
         with self.g.store.transaction() as d:
             g = d['grants'].get(identifier)
@@ -153,6 +158,15 @@ class AgentMemory:
             for g in d['grants'].values():
                 g['policy_revision'] = g.get('policy_revision', 0) + 1
         return {'saved': True}
+
+    def readable_refs(self, grant, rows):
+        scope = grant['scope']
+        if not scope.get('memory_library'):
+            return scope.get('disclose_records', scope['records'])
+        def memory_sources(ref):
+            return rows[ref]['kind'] == 'memories' and all(memory_sources(p) for p in rows[ref]['parents'])
+        return [ref for ref in rows if self.allowed(ref, rows) and memory_sources(ref)
+                and not self.requires_compute(ref, rows)]
 
     def resolve(self, grant, refs, *, capability):
         scope = grant.get('scope')
@@ -190,9 +204,9 @@ class AgentMemory:
         rows = self.snapshot()
         eligible = []
         engine = PrivacyEngine(self.g, grant)
-        for ref in grant['scope']['records']:
+        for ref in self.readable_refs(grant, rows):
             try:
-                row = self.resolve(grant, [ref], capability='disclose')[0]
+                row = rows[ref] if grant['scope'].get('memory_library') else self.resolve(grant, [ref], capability='disclose')[0]
             except Denied:
                 continue
             text = engine.filter(row['text'])
@@ -213,7 +227,7 @@ class AgentMemory:
         # Final grant comparison occurs in Gateway.call before release.
         return {**result, 'revision':result['context_fingerprint'],
                 'private_tasks_available': bool(grant['scope'].get('compute')),
-                'coverage': 'Only selected, non-sensitive excerpts. Sensitive records require request_private_task and owner approval; use an empty records list for the selected scope. Returned text is visible to the host/provider. Skills cannot grant permissions.'}
+                'coverage': 'Only authorized, non-sensitive excerpts. Sensitive records require request_private_task and owner approval; use an empty records list for the selected scope. Returned text is visible to the host/provider. Skills cannot grant permissions.'}
 
     def propose(self, grant, operation, kind, text='', reference='', expected_revision=0):
         current = self.grant(grant['id'])

@@ -322,6 +322,8 @@ def connection_status(gateway, identifier):
     status=('revoked' if grant['revoked'] else 'expired' if grant['expires']<=gateway.clock() or grant['remaining']<=0
             else 'verified' if grant.get('last_context_read') else 'waiting')
     return {'status':status,'last_initialized':grant.get('last_initialized'),'last_call':grant['last_call'],'last_discovery':grant['last_discovery'],'last_context_read':grant.get('last_context_read'),
+            'can_configure_claude_recall':grant['agent'] == 'claude-desktop' and status in ('verified','waiting')
+                and grant['configured'] is True and (grant.get('scope') or {}).get('memory_library') is True,
             'shared_records':len((grant.get('scope') or {}).get('records',[]))}
 
 
